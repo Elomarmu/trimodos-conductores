@@ -34,6 +34,7 @@ PRODUCTO = {"TARIFAS": ("Producto en Odoo", "ID producto"), "PRODUCTOS": ("Produ
 PROVEEDOR = {"TARIFAS": ("Proveedor", "ID proveedor"), "PRODUCTOS": ("Proveedor por defecto", "ID proveedor"),
              "CONDUCTORES": (None, "ID proveedor"), "RESERVAS": ("Proveedor", "ID proveedor")}
 ANALITICA = ("TARIFAS", "PRODUCTOS")
+CUENTAS_DESCARTADAS = ("ST TRACTORAS",)  # plan analítico antiguo: ya no se usa en Odoo
 
 
 def _txt(v) -> str:
@@ -255,7 +256,9 @@ def completar(tablas: dict, odoo) -> dict:
     filas_a = [(h, f) for h in ANALITICA for f in _filas(tablas, h)]
     for h, _ in filas_a:
         _columna(h, CUENTA, esc)
-    trozos = lambda v: [t.strip() for t in re.split(r"[,+;]", _txt(v)) if t.strip()]  # noqa: E731
+    # cuentas antiguas que ya no se usan (plan analítico retirado): no se buscan ni se avisan
+    trozos = lambda v: [t.strip() for t in re.split(r"[,+;]", _txt(v))  # noqa: E731
+                        if t.strip() and _clave(t.strip()) not in {_clave(x) for x in CUENTAS_DESCARTADAS}]
     textos = sorted({t for h, f in filas_a for t in trozos(f.get(CUENTA)) if not t.isdigit()})
     ids = sorted({int(t) for h, f in filas_a if not _txt(f.get(CUENTA)) for t in trozos(f.get(CUENTA_ID)) if t.isdigit()})
     campos_a = ["code", "name", "display_name"]
