@@ -3,7 +3,7 @@
 POST /api/argon/procesar   cuerpo = la Excel (.xlsx) tal cual o JSON {"excel_b64": ...}; cabecera X-Clave = ARGON_CLAVE
     ?modo=prueba|real   (prueba: lo calcula todo pero no escribe en Odoo)
     ?hoy=AAAA-MM-DD     (opcional, para pruebas)
-Responde JSON: resumen de Odoo, restantes (si hay que volver a llamar), correo de avisos (HTML) y recordatorios.
+Responde JSON: resumen de Odoo, restantes (si hay que volver a llamar) y correo de avisos (HTML).
 
 Variables de entorno: ARGON_CLAVE, ARGON_ODOO_URL, ARGON_ODOO_DB, ARGON_ODOO_USER, ARGON_ODOO_PASSWORD (clave API) y opcionalmente
 ARGON_CONFIG (JSON con cliente_id, empresa_id, tipo_pedido_id, fecha_inicio).
@@ -167,10 +167,6 @@ def correo(hoy: dt.date, odoo_res: dict, av: dict, url_excel: str | None = None,
     p.append(h3("Para revisar en la Excel (últimos 7 días)") +
              tabla(["Fecha", "Contenedor", "Celda", "Texto", "Aviso"],
                    [(f(x.fecha), x.contenedor, x.celda, x.texto, "; ".join(x.avisos)) for x in av["revisar"]]))
-    venc = [v for v in av["vencimientos"] if v["estado"] != "OK"]
-    p.append(h3("Vencimientos ADR / ITV") + tabla(["Elemento", "Tipo", "Vence", "Días", "Estado"],
-                                                 [(f"{v['elemento']} {v['id']}", v["tipo"], f(v["vence"]), v["dias"], v["estado"])
-                                                  for v in sorted(venc, key=lambda x: x["dias"])]))
     return "\n".join(p)
 
 
@@ -215,7 +211,6 @@ def _procesar(ruta: str, modo: str, dia: dt.date, url_excel: str | None = None, 
     av = D.avisos(conts, estados, [], dia)
     desde7 = (dia - dt.timedelta(days=7)).isoformat()
     av["sl_sin_numero"] = [x for x in estados if x.tipo == "SALIDA_TREN" and not x.referencia and desde7 <= x.fecha <= dia.isoformat()]
-    av["vencimientos"] = D.vencimientos(ruta, dia)
     escr = list(res.get("excel", {}).get("escrituras", [])) + list(res.get("escrituras_control", []))
     if historico and not res["restantes"]:  # solo en la última vuelta: el histórico del año para el cuadro de mandos
         try:
@@ -225,7 +220,7 @@ def _procesar(ruta: str, modo: str, dia: dt.date, url_excel: str | None = None, 
             res.setdefault("errores", []).append(f"No se ha podido calcular el histórico: {ex}")
     return {"ok": True, "hoy": dia.isoformat(), "odoo": res, "restantes": res["restantes"],
             "escrituras_excel": escr,
-            "correo_html": correo(dia, res, av, url_excel, url_relanzar), "recordatorios": D.recordatorios(av["vencimientos"], dia)}
+            "correo_html": correo(dia, res, av, url_excel, url_relanzar), "recordatorios": []}  # sin control de vencimientos
 
 
 @router.post("/formatear")
