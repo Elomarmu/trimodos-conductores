@@ -162,8 +162,6 @@ def correo(hoy: dt.date, odoo_res: dict, av: dict, url_excel: str | None = None,
     p.append(h3(f"Sin anotar desde hace {D.DIAS_SIN_ANOTAR} días o más") +
              tabla(["Contenedor", "Última anotación", "Fecha", "Días"],
                    [(k.matricula, u.texto, f(u.fecha), d) for k, u, d in sorted(av["sin_anotar"], key=lambda x: -x[2])]))
-    p.append(h3("Salidas en tren sin nº de expedición (últimos 7 días)") +
-             tabla(["Fecha", "Contenedor", "Celda", "Texto"], [(f(x.fecha), x.contenedor, x.celda, x.texto) for x in av["sl_sin_numero"]]))
     p.append(h3("Para revisar en la Excel (últimos 7 días)") +
              tabla(["Fecha", "Contenedor", "Celda", "Texto", "Aviso"],
                    [(f(x.fecha), x.contenedor, x.celda, x.texto, "; ".join(x.avisos)) for x in av["revisar"]]))
@@ -209,8 +207,6 @@ def _procesar(ruta: str, modo: str, dia: dt.date, url_excel: str | None = None, 
     res = E.procesar(ruta, cfg, real=(modo == "real"), limite_s=18.0, hoy=dia)
     conts, estados = L.leer(ruta)
     av = D.avisos(conts, estados, [], dia)
-    desde7 = (dia - dt.timedelta(days=7)).isoformat()
-    av["sl_sin_numero"] = [x for x in estados if x.tipo == "SALIDA_TREN" and not x.referencia and desde7 <= x.fecha <= dia.isoformat()]
     escr = list(res.get("excel", {}).get("escrituras", [])) + list(res.get("escrituras_control", []))
     if historico and not res["restantes"]:  # solo en la última vuelta: el histórico del año para el cuadro de mandos
         try:

@@ -81,9 +81,6 @@ def html_aviso(hoy, cambios, av) -> str:
     partes.append("<h3 style='font:bold 11pt Calibri,Arial'>Para revisar en la Excel (últimos 7 días)</h3>")
     partes.append(tabla(["Fecha", "Contenedor", "Celda", "Texto", "Aviso"],
                         [(f(x.fecha), x.contenedor, x.celda, x.texto, "; ".join(x.avisos)) for x in av["revisar"]]))
-    partes.append("<h3 style='font:bold 11pt Calibri,Arial'>Salidas en tren sin nº de expedición (últimos 7 días)</h3>")
-    partes.append(tabla(["Fecha", "Contenedor", "Celda", "Texto"],
-                        [(f(x.fecha), x.contenedor, x.celda, x.texto) for x in av.get("sl_sin_numero", [])]))
     partes.append("<p style='font:9pt Calibri,Arial;color:#777'>Si es un sitio nuevo, añadidlo en la hoja UBICACIONES; "
                   "la próxima lectura ya lo entenderá.</p>")
     return "\n".join(partes)
@@ -105,8 +102,6 @@ def main(argv):
     cambios = comparar(antes, movs)
     (carpeta / "cambios.json").write_text(json.dumps(cambios, ensure_ascii=False, indent=1), encoding="utf-8")
     av = avisos(conts, estados, movs, hoy)
-    desde7 = (hoy - dt.timedelta(days=7)).isoformat()
-    av["sl_sin_numero"] = [e for e in estados if e.tipo == "SALIDA_TREN" and not e.referencia and desde7 <= e.fecha <= hoy.isoformat()]
     (carpeta / "aviso.html").write_text(html_aviso(hoy, cambios, av), encoding="utf-8")
     previa.write_text(json.dumps(movs, ensure_ascii=False), encoding="utf-8")
     print(json.dumps({k: len(v) for k, v in cambios.items()}))
