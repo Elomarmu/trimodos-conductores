@@ -223,12 +223,20 @@ function contenedorValido(c) {
 const val = (id) => $(id).value.trim();
 const limpiaPlaca = (t) => t.toUpperCase().replace(/[^A-Z0-9]/g, "");
 
+// La fecha se ve en el formato del móvil (en inglés, el 1 de diciembre sale «12/01/2026»): debajo, escrita en letra.
+function fechaEnLetra() {
+  const f = $("pr-fecha").value;
+  $("pr-fecha-txt").textContent = f ? "Fecha de carga: " + new Date(f + "T12:00:00").toLocaleDateString("es-ES",
+    { weekday: "long", day: "numeric", month: "long", year: "numeric" }) + ". Si no es la del albarán, cámbiala." : "Pon la fecha de carga.";
+}
+$("pr-fecha").addEventListener("input", fechaEnLetra);
 function pintarRevision() {
   const v = pr.viaje;
   $("pr-punto").replaceChildren(
     h("option", { value: "" }, "— Elige el punto de carga —"),
     ...pr.puntos.map((p) => h("option", { value: p.clave, selected: v.punto && v.punto.clave === p.clave }, p.nombre)));
   $("pr-fecha").value = v.fecha || "";
+  fechaEnLetra();
   $("pr-hora").value = v.hora || "";
   $("pr-albaran").value = v.albaran || "";
   $("pr-tractora").value = v.tractora || "";
