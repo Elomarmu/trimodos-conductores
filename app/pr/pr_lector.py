@@ -45,7 +45,8 @@ Reglas:
 - Si un dato no aparece o está en blanco (p. ej. peso o cantidad vacíos), devuelve null. No te lo inventes.
 - Ignora los números rodeados con un círculo o sueltos tipo «555», «0555» (son referencias internas del pedido),
   las firmas, los sellos de empresas y los números escritos al pie.
-- Fecha en formato AAAA-MM-DD (los años de 2 cifras son 20xx). Hora HH:MM si aparece.
+- Las fechas del albarán están en formato español DÍA/MES/AÑO: «01/12/2026» es el 1 de diciembre de 2026 → 2026-12-01
+  (nunca el 12 de enero). Devuélvela en formato AAAA-MM-DD (los años de 2 cifras son 20xx). Hora HH:MM si aparece.
 - Las matrículas sin espacios ni guiones. El remolque empieza por R.
 - En «dudas» explica brevemente cualquier dato que no se lea con seguridad."""
 
@@ -166,7 +167,8 @@ PROMPT_BOBINAS = """Lee esta «LISTA DE CARGA» de SAICA PAPER (bobinas de papel
 - documento: el número que va después de «Nº», arriba a la derecha (p. ej. 7374098).
 - lugar_entrega: la empresa y población del recuadro «Lugar de entrega» (p. ej. «ENVASES RAMBLEÑOS, SL - LA RAMBLA
   (CÓRDOBA)», «SAICA PACK SEVILLA»). Copia el nombre y la población tal cual.
-- fecha: la fecha de entrega (AAAA-MM-DD; años de 2 cifras son 20xx).
+- fecha: la fecha de entrega. En el documento va como DÍA/MES/AÑO («01/12/2026» = 1 de diciembre → 2026-12-01).
+  Devuélvela como AAAA-MM-DD (años de 2 cifras son 20xx).
 - bobinas: número de bultos (p. ej. «12 BOBINAS DE PAPEL» → 12).
 - peso_kg: peso total en kg, entero. Punto de miles: «26.902» son 26902 kg.
 - transportista: la empresa transportista que figura en el documento.

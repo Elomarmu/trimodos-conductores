@@ -106,3 +106,16 @@ def test_camion_propio_sin_proveedor_y_coste_85():
     escrito = next(a for m, f, a, _ in odoo.llamadas if m == "sale.order.line" and f == "write")
     assert escrito == [[1], {"purchase_price": 141.4}]     # 28,101 t × 5,92 € × 85 % (importe fijo del viaje)
     assert res["propio"] and res["coste"] == 141.4
+
+
+@pytest.fixture(autouse=True)
+def _hoy_fijo(monkeypatch):
+    import datetime as dt
+    from app.pr import pr_reglas as R
+    original = R.comprobar_fecha
+    monkeypatch.setattr(R, "comprobar_fecha", lambda f, hoy=None: original(f, dt.date(2026, 11, 27)))
+
+
+def test_bobinas_fecha_mal_leida_no_se_guarda():
+    with pytest.raises(O.ErrorPR, match="Revísala"):
+        O.registrar_bobinas(OdooFalso(), dict(VIAJE, fecha="2026-01-12"))

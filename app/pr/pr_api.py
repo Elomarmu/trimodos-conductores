@@ -1163,6 +1163,9 @@ def bobinas_leer_lista(body: Archivo):
     datos, tipo = _bytes(body)
     leido = _leer(L.leer_lista_bobinas, datos, tipo)
     viaje = {k: leido.get(k) for k in ("documento", "lugar_entrega", "fecha", "bobinas", "peso_kg", "transportista")}
+    viaje["fecha"], corregida = R.fecha_probable(leido.get("fecha"))
+    if corregida:
+        leido.setdefault("dudas", []).append(f"Fecha corregida a día/mes: {viaje['fecha']}. Compruébala.")
     viaje["tractora"], viaje["remolque"] = R.matricula(leido.get("tractora")), R.matricula(leido.get("remolque"))
     viaje["peso_kg"] = R.kilos(leido.get("peso_kg"))
     d = BR.destino(leido.get("lugar_entrega"))
