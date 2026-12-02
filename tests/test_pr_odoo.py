@@ -243,3 +243,18 @@ def test_colaborador_cambia_peso_no_toca_su_coste():
     b = dict(odoo.bultos[r["bulto_id"]], sale_line_ids=[r["linea_id"]], shipping_origin_id=[7274, "JEREZ"])
     O.actualizar(odoo, b, {"peso_kg": "20.000"})
     assert "purchase_price" not in odoo.escrito_linea[1]
+
+
+@pytest.fixture(autouse=True)
+def _hoy_fijo(monkeypatch):
+    """Las fechas de estas pruebas son de noviembre de 2026: «hoy» fijo para que no caduquen."""
+    import datetime as dt
+    original = R.comprobar_fecha
+    monkeypatch.setattr(R, "comprobar_fecha", lambda f, hoy=None: original(f, dt.date(2026, 11, 27)))
+
+
+def test_fecha_mal_leida_no_crea_pedido_de_otro_mes():
+    with pytest.raises(O.ErrorPR, match="más de dos meses"):
+        O.registrar(OdooV18(), dict(JEREZ, fecha="2026-01-12"))
+    with pytest.raises(O.ErrorPR, match="posterior a hoy"):
+        O.registrar(OdooV18(), dict(JEREZ, fecha="2026-12-11"))

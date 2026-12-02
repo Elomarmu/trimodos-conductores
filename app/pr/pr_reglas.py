@@ -265,12 +265,46 @@ class Viaje:
         return d
 
 
+def fecha_probable(fecha: str | None, hoy: dt.date | None = None) -> tuple[str, bool]:
+    """Los albaranes van en formato español (DD/MM/AAAA). Si la lectura sale lejos de hoy y, cambiando día por mes,
+    queda cerca de hoy, la lectura tomó el formato americano («01/12/2026» → 12 de enero): se corrige.
+    Devuelve (fecha AAAA-MM-DD, corregida)."""
+    hoy = hoy or dt.date.today()
+    try:
+        f = dt.date.fromisoformat((fecha or "").strip())
+    except ValueError:
+        return (fecha or "").strip(), False
+    if abs((f - hoy).days) <= 10 or f.day > 12:
+        return f.isoformat(), False
+    try:
+        g = f.replace(month=f.day, day=f.month)
+    except ValueError:
+        return f.isoformat(), False
+    if abs((g - hoy).days) <= 10:
+        return g.isoformat(), True
+    return f.isoformat(), False
+
+
+def comprobar_fecha(fecha: str | None, hoy: dt.date | None = None) -> str | None:
+    """Motivo para no guardar un viaje con esa fecha (None si es razonable): una fecha mal leída crea un pedido de otro mes."""
+    hoy = hoy or dt.date.today()
+    try:
+        f = dt.date.fromisoformat((fecha or "").strip())
+    except ValueError:
+        return "La fecha no es válida."
+    if f > hoy + dt.timedelta(days=2):
+        return f"La fecha {f:%d/%m/%Y} es posterior a hoy. Revísala (día/mes/año)."
+    if f < hoy - dt.timedelta(days=62):
+        return f"La fecha {f:%d/%m/%Y} es de hace más de dos meses. Revísala (día/mes/año) o avisa a la oficina."
+    return None
+
+
 def limpiar(leido: dict, hoy: dt.date | None = None) -> Viaje:
     """De lo que devuelve la lectura del albarán (Claude) a un Viaje limpio, con avisos y datos pendientes."""
     v = Viaje()
     v.tipo_albaran = (leido.get("tipo_albaran") or "").strip()
     v.albaran = re.sub(r"\s+", "", str(leido.get("numero_albaran") or ""))
-    v.fecha = (leido.get("fecha") or "").strip()
+    v.fecha, corregida = fecha_probable(leido.get("fecha"), hoy)
     v.hora = (leido.get("hora") or "").strip()
     v.punto_texto = " ".join(x for x in (leido.get("punto_carga_nombre"), leido.get("punto_carga_direccion")) if x)
     v.punto = punto_de_carga(v.punto_texto, leido.get("emisor_albaran"))
@@ -291,7 +325,9 @@ def limpiar(leido: dict, hoy: dt.date | None = None) -> Viaje:
         v.avisos.append("No se lee el número de albarán.")
     try:
         f = dt.date.fromisoformat(v.fecha)
-        if abs((f - (hoy or dt.date.today())).days) > 10:
+        if corregida:
+            v.avisos.append(f"Fecha leída como {f:%m/%d/%Y} y corregida a {f:%d/%m/%Y} (día/mes). Compruébala.")
+        elif abs((f - (hoy or dt.date.today())).days) > 10:
             v.avisos.append(f"Revisa la fecha: {f:%d/%m/%Y}.")
     except ValueError:
         v.avisos.append("No se lee la fecha de carga.")

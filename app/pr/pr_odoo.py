@@ -180,6 +180,8 @@ def registrar(odoo, v: dict) -> dict:
         raise ErrorPR("Punto de carga nuevo: la oficina tiene que darlo de alta. Ya se ha avisado.")
     if not v.get("fecha"):
         raise ErrorPR("Falta la fecha de carga.")
+    if motivo := R.comprobar_fecha(v["fecha"]):
+        raise ErrorPR(motivo)
     if not v.get("albaran"):
         raise ErrorPR("Falta el número de albarán.")
     if v.get("contenedor") and not R.contenedor(v["contenedor"])[1]:
@@ -1033,6 +1035,8 @@ def registrar_bobinas(odoo, v: dict) -> dict:
         raise ErrorPR("Falta el Nº de la Lista de Carga.")
     if not v.get("fecha"):
         raise ErrorPR("Falta la fecha.")
+    if motivo := R.comprobar_fecha(v["fecha"]):
+        raise ErrorPR(motivo)
     kg = R.kilos(v.get("peso_kg"))
     if not kg:
         raise ErrorPR("Falta el peso.")
