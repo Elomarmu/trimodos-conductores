@@ -50,10 +50,15 @@ def analitica_de_producto(producto_id, cfg: dict) -> dict | None:
     return {",".join([k, *[e for e in etiquetas if e not in k.split(",")]]): v for k, v in base.items()}
 
 
+def _cod(s: F.Servicio) -> str:
+    """«GENT CL»: el código de quién hace la carga sigue en la descripción, como se escribe en la Excel."""
+    return f" {s.conductor_codigo}" if s.conductor_codigo and s.destino and s.conductor_codigo not in s.destino else ""
+
+
 def linea_de(s: F.Servicio, cfg: dict) -> dict:
     nombre = {"TREN": f"Tramo ferroviario {s.origen} → {s.destino}", "CARRETERA": f"Sale por carretera de {s.origen or ''} a {s.destino} (CVA)",
               "DESCARGA": "Descarga por medios del cliente" + (f" en {s.destino}" if s.sitio_escrito and s.destino else ""),
-              "CARGA": ("Carga fallida en " if s.detalle == "fallida" else "Carga en ") + (s.destino or ""),
+              "CARGA": ("Carga fallida en " if s.detalle == "fallida" else "Carga en ") + (s.destino or "") + _cod(s),
               "TRAYECTO": f"Traslado {s.origen} → {s.destino}", "ESPERA": f"Espera en {'descarga' if s.detalle == 'descarga' else 'carga'} {s.destino}: {s.cantidad:g} h",
               "BLOQUEO": f"Bloqueado (taller, reparación…): {s.texto}"}.get(
         s.servicio, f"{s.producto or s.servicio} {s.destino or ''}")
