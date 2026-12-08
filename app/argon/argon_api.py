@@ -3,7 +3,7 @@
 POST /api/argon/procesar   cuerpo = la Excel (.xlsx) tal cual o JSON {"excel_b64": ...}; cabecera X-Clave = ARGON_CLAVE
     ?modo=prueba|real   (prueba: lo calcula todo pero no escribe en Odoo)
     ?hoy=AAAA-MM-DD     (opcional, para pruebas)
-Responde JSON: resumen de Odoo, restantes (si hay que volver a llamar), correo de avisos (HTML) y recordatorios.
+Responde JSON: resumen de Odoo, restantes (si hay que volver a llamar) y correo de avisos (HTML).
 
 Variables de entorno: ARGON_CLAVE, ARGON_ODOO_URL, ARGON_ODOO_DB, ARGON_ODOO_USER, ARGON_ODOO_PASSWORD (clave API) y opcionalmente
 ARGON_CONFIG (JSON con cliente_id, empresa_id, tipo_pedido_id, fecha_inicio).
@@ -79,7 +79,9 @@ def correo(hoy: dt.date, odoo_res: dict, av: dict, url_excel: str | None = None,
     def ped(x):  # nº de pedido con enlace a Odoo
         return ("html", f'<a href="{e(x["url"])}">{e(x["pedido"])}</a>') if x.get("url") else x["pedido"]
 
-    def a_excel(texto, celda):  # enlace que abre la Excel de SharePoint en esa celda
+    def a_excel(texto, celda):  # enlace que abre la Excel de SharePoint en esa celda (o Odoo, si es una dirección)
+        if celda and str(celda).startswith("http"):
+            return f'<a href="{e(celda)}">{e(texto)}</a>'
         if not (url_excel and celda):
             return e(texto)
         sep = "&" if "?" in url_excel else "?"
@@ -104,7 +106,10 @@ def correo(hoy: dt.date, odoo_res: dict, av: dict, url_excel: str | None = None,
     cab_c = ["Pedido", "Contenedor", "Fecha", "Línea", "Qué ha cambiado"]
     fila_c = lambda x: (ped(x), x["contenedor"], f(x["fecha"]), x["linea"], x["cambio"])  # noqa: E731
     if odoo_res.get("lineas_corregidas"):
-        p.append(h3("Líneas corregidas en Odoo porque ha cambiado la Excel") +
+        p.append(h3("Líneas corregidas en Odoo (presupuestos): cambios en la Excel o en los precios de Odoo") +
+                 "<p style='font:10pt Calibri,Arial;color:#555'>«según Odoo» = el precio de venta o el coste nuevo es el que "
+                 "tiene el producto en Odoo (el coste, el de ese proveedor en el producto). «en la Excel» = ha cambiado lo "
+                 "anotado en la Excel o en TRAMOS / CÓDIGOS.</p>" +
                  tabla(cab_c, [fila_c(x) for x in odoo_res["lineas_corregidas"]]))
     if odoo_res.get("lineas_anuladas"):
         p.append(h3("Líneas anuladas en Odoo (cantidad 0): ya no salen de la Excel") +
@@ -121,14 +126,15 @@ def correo(hoy: dt.date, odoo_res: dict, av: dict, url_excel: str | None = None,
                  "vuelve a leer la Excel con los cambios y anula lo que siga sin salir de ella; lo demás se da por bueno.</p>" +
                  tabla(cab_c, [fila_c(x) for x in odoo_res["anulaciones_frenadas"]]) + boton)
     if odoo_res.get("avisos_confirmados"):
-        p.append(h3(f"REVISAR A MANO: {len(odoo_res['avisos_confirmados'])} cambios en la Excel de pedidos ya confirmados") +
+        p.append(h3("pedidos confirmados que deberían de modificarse porque han habido cambios en la excel o en los precios de Odoo") +
                  "<p style='font:10pt Calibri,Arial;color:#555'>Estos pedidos ya los ha revisado y confirmado el personal, así que "
-                 "el proceso no los toca. Desde ayer ha cambiado en la Excel algo suyo: corregid el pedido en Odoo o, si la "
-                 "Excel está mal, la celda. Cada cambio se avisa una vez.</p>" +
+                 "el proceso no los toca. Algo suyo ya no coincide: «en la Excel» = ha cambiado la celda o TRAMOS / CÓDIGOS "
+                 "(corregid el pedido o, si la Excel está mal, la celda); «según Odoo» = el precio de venta o el coste del "
+                 "producto en Odoo es otro (corregid el pedido o el producto en Odoo). Cada cambio se avisa una vez.</p>" +
                  tabla(cab_c, [fila_c(x) for x in odoo_res["avisos_confirmados"]]))
     if odoo_res.get("cambios_facturados"):
         p.append(h3("REVISAR A MANO: cambios en servicios ya facturados") +
-                 "<p style='font:10pt Calibri,Arial;color:#555'>La Excel ya no coincide con lo facturado. No se ha tocado nada: "
+                 "<p style='font:10pt Calibri,Arial;color:#555'>La Excel u Odoo ya no coinciden con lo facturado. No se ha tocado nada: "
                  "habría que hacer una rectificativa o corregir la celda.</p>" +
                  tabla(cab_c, [fila_c(x) for x in odoo_res["cambios_facturados"]]))
     p.append(h3("Servicios que no han pasado a Odoo por falta de datos") +
@@ -162,15 +168,9 @@ def correo(hoy: dt.date, odoo_res: dict, av: dict, url_excel: str | None = None,
     p.append(h3(f"Sin anotar desde hace {D.DIAS_SIN_ANOTAR} días o más") +
              tabla(["Contenedor", "Última anotación", "Fecha", "Días"],
                    [(k.matricula, u.texto, f(u.fecha), d) for k, u, d in sorted(av["sin_anotar"], key=lambda x: -x[2])]))
-    p.append(h3("Salidas en tren sin nº de expedición (últimos 7 días)") +
-             tabla(["Fecha", "Contenedor", "Celda", "Texto"], [(f(x.fecha), x.contenedor, x.celda, x.texto) for x in av["sl_sin_numero"]]))
     p.append(h3("Para revisar en la Excel (últimos 7 días)") +
              tabla(["Fecha", "Contenedor", "Celda", "Texto", "Aviso"],
                    [(f(x.fecha), x.contenedor, x.celda, x.texto, "; ".join(x.avisos)) for x in av["revisar"]]))
-    venc = [v for v in av["vencimientos"] if v["estado"] != "OK"]
-    p.append(h3("Vencimientos ADR / ITV") + tabla(["Elemento", "Tipo", "Vence", "Días", "Estado"],
-                                                 [(f"{v['elemento']} {v['id']}", v["tipo"], f(v["vence"]), v["dias"], v["estado"])
-                                                  for v in sorted(venc, key=lambda x: x["dias"])]))
     return "\n".join(p)
 
 
@@ -213,9 +213,6 @@ def _procesar(ruta: str, modo: str, dia: dt.date, url_excel: str | None = None, 
     res = E.procesar(ruta, cfg, real=(modo == "real"), limite_s=18.0, hoy=dia)
     conts, estados = L.leer(ruta)
     av = D.avisos(conts, estados, [], dia)
-    desde7 = (dia - dt.timedelta(days=7)).isoformat()
-    av["sl_sin_numero"] = [x for x in estados if x.tipo == "SALIDA_TREN" and not x.referencia and desde7 <= x.fecha <= dia.isoformat()]
-    av["vencimientos"] = D.vencimientos(ruta, dia)
     escr = list(res.get("excel", {}).get("escrituras", [])) + list(res.get("escrituras_control", []))
     if historico and not res["restantes"]:  # solo en la última vuelta: el histórico del año para el cuadro de mandos
         try:
@@ -225,7 +222,7 @@ def _procesar(ruta: str, modo: str, dia: dt.date, url_excel: str | None = None, 
             res.setdefault("errores", []).append(f"No se ha podido calcular el histórico: {ex}")
     return {"ok": True, "hoy": dia.isoformat(), "odoo": res, "restantes": res["restantes"],
             "escrituras_excel": escr,
-            "correo_html": correo(dia, res, av, url_excel, url_relanzar), "recordatorios": D.recordatorios(av["vencimientos"], dia)}
+            "correo_html": correo(dia, res, av, url_excel, url_relanzar), "recordatorios": []}  # sin control de vencimientos
 
 
 @router.post("/formatear")

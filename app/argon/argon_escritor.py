@@ -31,6 +31,7 @@ PERMITIDO = {
     ("sale.order.line", "search_read"), ("tms.equipment", "search_read"), ("tms.equipment", "create"),
     ("sale.order", "action_unlock"), ("sale.order", "action_lock"),  # corregir líneas de pedidos bloqueados
     ("product.product", "search_read"), ("res.partner", "search_read"),  # referencias de la Excel (solo lectura)
+    ("product.supplierinfo", "search_read"),  # coste de cada proveedor en el producto (Odoo manda; solo lectura)
     ("account.analytic.account", "search_read"), ("fleet.vehicle", "search_read"),
     ("account.analytic.distribution.model", "search_read"),  # analítica por producto (solo lectura)
 }
@@ -84,6 +85,18 @@ def enlace(odoo, pedido_id):
     return odoo.enlace(pedido_id) if hasattr(odoo, "enlace") else None
 
 
+DE_ODOO = ("price_unit", "purchase_price")  # el valor nuevo sale del producto en Odoo, no de la Excel
+
+
+def _ya_a_mano(s, lineas: list, dias: int = 3) -> bool:
+    """¿Hay ya en los pedidos de la rotación una línea del mismo producto a ±dias (p. ej. metida a mano)?"""
+    f = dt.date.fromisoformat(s.fecha)
+    for pid, fecha in lineas:
+        if pid == s.producto_id and (not fecha or abs((dt.date.fromisoformat(fecha) - f).days) <= dias):
+            return True
+    return False
+
+
 def clave_linea(product_id, fecha, equipo_id):
     return (int(product_id), str(fecha)[:10], int(equipo_id or 0))
 
@@ -104,6 +117,7 @@ def escribir(odoo, rotaciones: dict, cfg: dict, real: bool, limite_s: float = 20
                                                   ["partner_id", "=", cfg["cliente_id"]]]],
                    fields=["name", "origin", "state", "invoice_status", "order_line"], order="id desc")
     lineas_prev = defaultdict(set)
+    por_producto = defaultdict(list)  # pedido → [(producto, fecha)], también las líneas metidas a mano
     ultima_fecha = defaultdict(str)  # pedido → fecha de su última línea
     ids_lineas = [i for p in previos for i in p["order_line"]]
     if ids_lineas:
@@ -112,6 +126,7 @@ def escribir(odoo, rotaciones: dict, cfg: dict, real: bool, limite_s: float = 20
             if l["product_id"]:
                 lineas_prev[l["order_id"][0]].add(clave_linea(l["product_id"][0], l["pickup_date"] or "",
                                                               l["equipment_id"] and l["equipment_id"][0]))
+                por_producto[l["order_id"][0]].append((l["product_id"][0], str(l["pickup_date"] or "")[:10]))
                 ultima_fecha[l["order_id"][0]] = max(ultima_fecha[l["order_id"][0]], str(l["pickup_date"] or "")[:10])
     pendientes = list(rotaciones.items())
     for n, (rot, servs) in enumerate(pendientes):
@@ -132,6 +147,10 @@ def escribir(odoo, rotaciones: dict, cfg: dict, real: bool, limite_s: float = 20
             nuevas = []
             for s in servs:
                 if clave_linea(s.producto_id, AO.utc_mediodia(s.fecha), eid) in ya:
+                    res["lineas_ya_estaban"] += 1
+                    continue
+                if getattr(s, "estado", "") != "INFORMATIVO" and _ya_a_mano(s, [x for p in de_rot for x in por_producto[p["id"]]]):
+                    # alguien ya metió ese servicio en el pedido de la rotación (mismo producto, ±3 días): no se duplica
                     res["lineas_ya_estaban"] += 1
                     continue
                 l = AO.linea_de(s, cfg)
@@ -283,12 +302,13 @@ def conciliar(odoo, rotaciones: dict, previos: list, eq: dict, cfg: dict, real: 
             dif = {c: x for c, x in nuevo.items() if _norm(c, l.get(c)) != _norm(c, x)}
             if not dif:
                 continue
-            txt = "; ".join(f"{CAMPOS[c]}: {_txt(c, l.get(c))} → {_txt(c, x)}" for c, x in dif.items() if c != "name") \
-                or "descripción"
+            # precio y coste los pone Odoo (producto y proveedor); lo demás sale de la Excel
+            txt = "; ".join(f"{CAMPOS[c]}{' según Odoo' if c in DE_ODOO else ' en la Excel'}: {_txt(c, l.get(c))} → {_txt(c, x)}"
+                            for c, x in dif.items() if c != "name") or "descripción"
             if confirmado:
                 # solo si la celda ha cambiado desde anoche: lo que el personal haya ajustado en Odoo no se repite cada día
                 if previas is not None and previas.get(kt) != huella(nuevo):
-                    res["avisos_confirmados"].append(info | {"cambio": "cambiado en la Excel: " + txt})
+                    res["avisos_confirmados"].append(info | {"cambio": txt})
             elif facturada:
                 res["cambios_facturados"].append(info | {"cambio": txt})
             else:
