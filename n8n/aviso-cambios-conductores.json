@@ -1,0 +1,403 @@
+{
+  "name": "Odoo · Aviso de cambios de la app de conductores",
+  "nodes": [
+    {
+      "parameters": {
+        "resource": "custom",
+        "customResource": "mail.followers",
+        "operation": "getAll",
+        "returnAll": false,
+        "limit": 100,
+        "options": {
+          "fieldsList": [
+            "res_id",
+            "partner_id",
+            "email"
+          ]
+        },
+        "filterRequest": {
+          "filter": [
+            {
+              "fieldName": "res_model",
+              "operator": "equal",
+              "value": "project.project"
+            },
+            {
+              "fieldName": "res_id",
+              "operator": "equal",
+              "value": "={{ Array.isArray($json.project_id) ? $json.project_id[0] : 0 }}"
+            }
+          ]
+        }
+      },
+      "id": "9f5f3e06-6469-4215-a82c-c10a186b7ba5",
+      "name": "Seguidores del proyecto",
+      "type": "n8n-nodes-base.odoo",
+      "typeVersion": 1,
+      "position": [
+        1456,
+        784
+      ],
+      "credentials": {
+        "odooApi": {
+          "id": "BEgSFq9ZKZNZ05Mj",
+          "name": "Odoo account 2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "notice": "",
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 10
+            }
+          ]
+        }
+      },
+      "id": "e748fa7b-d0f7-451b-808c-e2428e2f488e",
+      "name": "Cada 10 minutos1",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        352,
+        784
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "manual",
+        "duplicateItem": false,
+        "assignments": {
+          "assignments": [
+            {
+              "id": "2c600abb-87bc-466f-98bc-aa9dde02b5cc",
+              "name": "odooUrl",
+              "value": "https://stinsa18.tecnativa.net",
+              "type": "string"
+            },
+            {
+              "id": "d4609cc8-8ed6-4413-9bff-673c26c9e7c0",
+              "name": "modoPruebas",
+              "value": false,
+              "type": "boolean"
+            },
+            {
+              "id": "3998f6fb-df35-45e4-9996-579de971c889",
+              "name": "emailPruebas",
+              "value": "carmelomartinez@grupotrimodos.com",
+              "type": "string"
+            },
+            {
+              "id": "771a71d4-d490-48e3-8dfe-8f118906a233",
+              "name": "excluirCorreos",
+              "value": "agente.trafico@transargi.com",
+              "type": "string"
+            },
+            {
+              "id": "f4bdc2d7-aab5-4ce8-81ad-131bb9752c4b",
+              "name": "horasAtras",
+              "value": 2,
+              "type": "number"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      },
+      "id": "ead6e6fb-ca35-49e5-816c-8c6dec95ecc7",
+      "name": "Configuración1",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        576,
+        784
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "custom",
+        "customResource": "mail.message",
+        "operation": "getAll",
+        "returnAll": false,
+        "limit": 200,
+        "options": {
+          "fieldsList": [
+            "id",
+            "date",
+            "body",
+            "res_id",
+            "record_name"
+          ]
+        },
+        "filterRequest": {
+          "filter": [
+            {
+              "fieldName": "model",
+              "operator": "equal",
+              "value": "project.task"
+            },
+            {
+              "fieldName": "body",
+              "operator": "like",
+              "value": "Modificado desde la app de conductores"
+            },
+            {
+              "fieldName": "date",
+              "operator": "greaterOrEqual",
+              "value": "={{ $now.minus({ hours: $json.horasAtras }).toUTC().toFormat('yyyy-LL-dd HH:mm:ss') }}"
+            }
+          ]
+        }
+      },
+      "id": "501384d4-716a-42c4-89fc-65601d23f6a6",
+      "name": "Buscar notas de la app1",
+      "type": "n8n-nodes-base.odoo",
+      "typeVersion": 1,
+      "position": [
+        800,
+        784
+      ],
+      "credentials": {
+        "odooApi": {
+          "id": "BEgSFq9ZKZNZ05Mj",
+          "name": "Odoo account 2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "// Deja pasar solo las notas que todavía no se han avisado.\n// La memoria solo se guarda cuando el flujo está ACTIVO (no en pruebas manuales).\nconst datos = $getWorkflowStaticData('global');\nconst vistas = new Set(datos.vistas || []);\nconst nuevas = [];\nfor (const item of $input.all()) {\n  const id = item.json.id;\n  if (!id || vistas.has(id)) continue;\n  vistas.add(id);\n  nuevas.push(item);\n}\ndatos.vistas = Array.from(vistas).slice(-1000);\nreturn nuevas;",
+        "notice": ""
+      },
+      "id": "8cfd5b70-9c09-4a6b-8093-cbe1e0f99889",
+      "name": "Solo las nuevas1",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1008,
+        784
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "custom",
+        "customResource": "project.task",
+        "operation": "get",
+        "customResourceId": "={{ $json.res_id }}",
+        "options": {
+          "fieldsList": [
+            "name",
+            "stage_id",
+            "company_id",
+            "partner_id",
+            "project_id"
+          ]
+        }
+      },
+      "id": "5fd10a52-1ba4-4e96-963e-b6c9f25e1637",
+      "name": "Leer la tarea1",
+      "type": "n8n-nodes-base.odoo",
+      "typeVersion": 1,
+      "position": [
+        1232,
+        784
+      ],
+      "credentials": {
+        "odooApi": {
+          "id": "BEgSFq9ZKZNZ05Mj",
+          "name": "Odoo account 2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "// Un correo por cada orden modificada, a los SEGUIDORES del proyecto de la tarea.\n// Si el proyecto no tiene seguidores con correo, no se avisa.\nconst cfg = $('Configuración1').first().json;\nconst notas = $('Solo las nuevas1').all();\nconst tareas = $('Leer la tarea1').all();\nconst esc = (s) => String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');\nconst nombre = (v) => Array.isArray(v) ? v[1] : '—';\nconst excluir = String(cfg.excluirCorreos || '').toLowerCase().split(',').map(s => s.trim()).filter(Boolean);\n\n// Correos de seguidores agrupados por proyecto\nconst porProyecto = {};\nfor (const f of $input.all()) {\n  const email = String(f.json.email || '').trim();\n  if (!email || excluir.includes(email.toLowerCase())) continue;\n  const pid = f.json.res_id;\n  (porProyecto[pid] = porProyecto[pid] || new Set()).add(email);\n}\n\nconst salida = [];\ntareas.forEach((item, i) => {\n  const t = item.json;\n  const n = notas[i].json;\n  const proyectoId = Array.isArray(t.project_id) ? t.project_id[0] : null;\n  const seguidores = proyectoId && porProyecto[proyectoId] ? [...porProyecto[proyectoId]] : [];\n  if (seguidores.length === 0) return;               // sin seguidores: no se avisa\n\n  const para = cfg.modoPruebas ? cfg.emailPruebas : seguidores.join(', ');\n  const fecha = DateTime.fromSQL(n.date, { zone: 'utc' }).setZone('Europe/Madrid').toFormat('dd/LL/yyyy HH:mm');\n  const enlace = `${cfg.odooUrl}/web#id=${t.id}&model=project.task&view_type=form`;\n  const avisoPruebas = cfg.modoPruebas\n    ? `<p style=\"background:#fff3cd;padding:6px\"><b>MODO PRUEBAS.</b> En real se enviaría a: ${esc(seguidores.join(', '))}</p>`\n    : '';\n  const html = `${avisoPruebas}\n<p>Un conductor ha modificado una orden de transporte desde la app.</p>\n<table cellpadding=\"4\" style=\"border-collapse:collapse\">\n  <tr><td><b>Tarea</b></td><td>${esc(t.name)}</td></tr>\n  <tr><td><b>Proyecto</b></td><td>${esc(nombre(t.project_id))}</td></tr>\n  <tr><td><b>Empresa</b></td><td>${esc(nombre(t.company_id))}</td></tr>\n  <tr><td><b>Cliente</b></td><td>${esc(nombre(t.partner_id))}</td></tr>\n  <tr><td><b>Etapa</b></td><td>${esc(nombre(t.stage_id))}</td></tr>\n  <tr><td><b>Fecha</b></td><td>${fecha}</td></tr>\n</table>\n<p><b>Cambios (nota de Odoo):</b></p>\n<div style=\"border-left:3px solid #999;padding-left:8px\">${n.body || ''}</div>\n<p><a href=\"${enlace}\">Abrir la tarea en Odoo</a></p>\n<p style=\"color:#888;font-size:12px\">Recibes este aviso por ser seguidor del proyecto «${esc(nombre(t.project_id))}» en Odoo. Aviso automático de n8n.</p>`;\n  salida.push({ json: {\n    para,\n    asunto: `${cfg.modoPruebas ? '[PRUEBA] ' : ''}Orden modificada por conductor: ${t.name} (${nombre(t.company_id)})`,\n    html,\n  } });\n});\nreturn salida;",
+        "notice": ""
+      },
+      "id": "b8dd2b39-e7cd-47f6-89a2-73a3b542b6c0",
+      "name": "Preparar aviso1",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1680,
+        784
+      ]
+    },
+    {
+      "parameters": {
+        "authentication": "microsoftOutlookOAuth2Api",
+        "resource": "message",
+        "operation": "send",
+        "toRecipients": "={{ $json.para }}",
+        "subject": "={{ $json.asunto }}",
+        "bodyContent": "={{ $json.html }}",
+        "additionalFields": {
+          "bodyContentType": "html"
+        }
+      },
+      "id": "726832f2-a13f-47be-8e02-12e0077c0db9",
+      "name": "Enviar aviso a tráfico1",
+      "type": "n8n-nodes-base.microsoftOutlook",
+      "typeVersion": 2,
+      "position": [
+        1888,
+        784
+      ],
+      "webhookId": "54989104-ecdc-427b-a358-c977035bd449",
+      "credentials": {
+        "microsoftOutlookOAuth2Api": {
+          "id": "RKtfxCpWlTpVxiJw",
+          "name": "Outlook Agente Trafico"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "content": "## Aviso de cambios de la app de conductores\n\n**Abajo:** cada 10 min busca en Odoo las notas «Modificado desde la app de conductores» y envía un correo a los SEGUIDORES del proyecto de la tarea. Sin seguidores, no hay aviso.\n\n**Configuración → modoPruebas = true**: todo va a emailPruebas (Carmelo) indicando a quién iría. Ponlo en false para enviar de verdad.",
+        "height": 260,
+        "width": 420,
+        "color": 1
+      },
+      "id": "56165a04-9c44-4f94-848d-eda58fe6a727",
+      "name": "Nota1",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -128,
+        496
+      ]
+    },
+    {
+      "parameters": {
+        "multipleMethods": false,
+        "httpMethod": "POST",
+        "path": "03ef7f28-2c81-467a-b442-e5c9f4c851fe",
+        "authentication": "none",
+        "responseMode": "onReceived",
+        "contentTypeNotice": "",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.2,
+      "position": [
+        944,
+        928
+      ],
+      "id": "9dff3e73-38e2-4e2d-be47-8707d249ab3c",
+      "name": "Webhook",
+      "webhookId": "03ef7f28-2c81-467a-b442-e5c9f4c851fe"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Seguidores del proyecto": {
+      "main": [
+        [
+          {
+            "node": "Preparar aviso1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Cada 10 minutos1": {
+      "main": [
+        [
+          {
+            "node": "Configuración1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Configuración1": {
+      "main": [
+        [
+          {
+            "node": "Buscar notas de la app1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Buscar notas de la app1": {
+      "main": [
+        [
+          {
+            "node": "Solo las nuevas1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Solo las nuevas1": {
+      "main": [
+        [
+          {
+            "node": "Leer la tarea1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Leer la tarea1": {
+      "main": [
+        [
+          {
+            "node": "Seguidores del proyecto",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Preparar aviso1": {
+      "main": [
+        [
+          {
+            "node": "Enviar aviso a tráfico1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Configuración1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "timeSavedMode": "fixed",
+    "callerPolicy": "workflowsFromSameOwner",
+    "availableInMCP": true
+  },
+  "versionId": "9167c5b2-17d9-4fcf-a7aa-eb1dd9279735",
+  "meta": {
+    "templateCredsSetupCompleted": true
+  },
+  "id": "QFkpPldvKwCXDKnt",
+  "tags": []
+}
