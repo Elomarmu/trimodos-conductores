@@ -85,6 +85,9 @@ def enlace(odoo, pedido_id):
     return odoo.enlace(pedido_id) if hasattr(odoo, "enlace") else None
 
 
+DE_ODOO = ("price_unit", "purchase_price")  # el valor nuevo sale del producto en Odoo, no de la Excel
+
+
 def _ya_a_mano(s, lineas: list, dias: int = 3) -> bool:
     """¿Hay ya en los pedidos de la rotación una línea del mismo producto a ±dias (p. ej. metida a mano)?"""
     f = dt.date.fromisoformat(s.fecha)
@@ -299,12 +302,13 @@ def conciliar(odoo, rotaciones: dict, previos: list, eq: dict, cfg: dict, real: 
             dif = {c: x for c, x in nuevo.items() if _norm(c, l.get(c)) != _norm(c, x)}
             if not dif:
                 continue
-            txt = "; ".join(f"{CAMPOS[c]}: {_txt(c, l.get(c))} → {_txt(c, x)}" for c, x in dif.items() if c != "name") \
-                or "descripción"
+            # precio y coste los pone Odoo (producto y proveedor); lo demás sale de la Excel
+            txt = "; ".join(f"{CAMPOS[c]}{' según Odoo' if c in DE_ODOO else ' en la Excel'}: {_txt(c, l.get(c))} → {_txt(c, x)}"
+                            for c, x in dif.items() if c != "name") or "descripción"
             if confirmado:
                 # solo si la celda ha cambiado desde anoche: lo que el personal haya ajustado en Odoo no se repite cada día
                 if previas is not None and previas.get(kt) != huella(nuevo):
-                    res["avisos_confirmados"].append(info | {"cambio": "cambiado en la Excel: " + txt})
+                    res["avisos_confirmados"].append(info | {"cambio": txt})
             elif facturada:
                 res["cambios_facturados"].append(info | {"cambio": txt})
             else:
