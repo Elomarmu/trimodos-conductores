@@ -75,6 +75,10 @@ class Servicio:
 
 
 # ------------------------------------------------------------------ tablas de la Excel
+TRAMOS, CODIGOS = "TRAMOS", "CÓDIGOS"  # hojas de la Excel simplificada
+INFO_REF = "SEG"  # producto de seguimiento: en TRAMOS significa «no se cobra» (línea informativa a 0 €)
+# servicios que se reconocen por una palabra escrita en la celda (no se cobran salvo que TRAMOS diga otra cosa)
+PALABRAS = {"TRASVASE": "TRASVASE, TVASE", "PESAJE": "PESAR"}
 ANALITICA_OPCIONAL = False  # lo fija argon_escritor.procesar según ARGON_CONFIG (analitica_por_producto)
 
 def _num(v):
@@ -87,6 +91,10 @@ def _num(v):
 def _int(v):
     n = _num(v)
     return int(n) if n is not None else None
+
+
+def _txt_ref(v) -> str:
+    return str(v).strip() if v not in (None, "") else ""
 
 
 def _filas(wb, hoja, fila_cab=3):
@@ -125,16 +133,29 @@ def leer_tablas(ruta) -> dict:
             tipos[L.norm(f["Ubicación normalizada"])] = L.norm(f["Tipo"]) if f.get("Tipo") else ""
         if f.get("Ubicación normalizada") and _int(f.get("ID en Odoo")):
             ids_ubic[L.norm(f["Ubicación normalizada"])] = _int(f["ID en Odoo"])
-    productos = {}
-    for f in _filas(wb, "PRODUCTOS"):
-        if f.get("Código"):
-            productos[L.norm(f["Código"])] = f
-    tarifas = []
-    for f in _filas(wb, "TARIFAS"):
-        if f.get("Servicio"):
-            tarifas.append({**f, "_s": L.norm(f["Servicio"]), "_o": L.norm(f.get("Origen") or "*"),
-                            "_d": L.norm(f.get("Destino") or "*"), "_c": L.norm(f.get("Cargado/Vacío") or "*")})
-    conductores = {L.norm(f["Código"]): f for f in _filas(wb, "CONDUCTORES") if f.get("Código")}
+    nueva = TRAMOS in wb.sheetnames  # Excel simplificada (08/12/2026): TRAMOS + CÓDIGOS, precio y coste de Odoo
+    productos, tarifas = {}, []
+    if nueva:
+        for f in _filas(wb, TRAMOS):
+            if f.get("Servicio"):
+                tarifas.append({**f, "_hoja": TRAMOS, "_s": L.norm(f["Servicio"]), "_o": L.norm(f.get("Origen") or "*"),
+                                "_d": L.norm(f.get("Destino") or "*"), "_c": L.norm(f.get("Cargado/Vacío") or "*"),
+                                "_k": L.norm(f.get("Código") or "*")})
+        for t in tarifas:  # el producto de las líneas informativas es la fila «INFORMATIVO» de TRAMOS
+            if t["_s"] == "INFORMATIVO" and "INFORMATIVO" not in productos:
+                productos["INFORMATIVO"] = t
+        for cod, palabras in PALABRAS.items():  # trasvase, pesaje: por palabra escrita en la celda
+            productos[cod] = {"Código": cod, "Palabra en la celda": palabras, "¿Se factura?": "NO"}
+        conductores = {L.norm(f["Código"]): f for f in _filas(wb, CODIGOS) if f.get("Código")}
+    else:
+        for f in _filas(wb, "PRODUCTOS"):
+            if f.get("Código"):
+                productos[L.norm(f["Código"])] = f
+        for f in _filas(wb, "TARIFAS"):
+            if f.get("Servicio"):
+                tarifas.append({**f, "_s": L.norm(f["Servicio"]), "_o": L.norm(f.get("Origen") or "*"),
+                                "_d": L.norm(f.get("Destino") or "*"), "_c": L.norm(f.get("Cargado/Vacío") or "*")})
+        conductores = {L.norm(f["Código"]): f for f in _filas(wb, "CONDUCTORES") if f.get("Código")}
     chasis = {str(f["Nº en la Excel"]).strip().lstrip("R"): f for f in _filas(wb, "CHASIS") if f.get("Nº en la Excel")}
     reservas = []
     for f in _filas(wb, "RESERVAS"):
@@ -146,7 +167,7 @@ def leer_tablas(ruta) -> dict:
                              "_d": alias.get(L.norm(f.get("Destino") or ""), L.norm(f.get("Destino") or "")),
                              "_c": L.norm(f.get("Contenedor") or "").replace(" ", "")})
     return {"alias": alias, "ids_ubic": ids_ubic, "tipos": tipos, "ubicaciones": ubicaciones, "productos": productos, "tarifas": tarifas,
-            "conductores": conductores, "chasis": chasis, "reservas": reservas}
+            "conductores": conductores, "chasis": chasis, "reservas": reservas, "nueva": nueva}
 
 
 DIAS_BLOQUEO_CORTA = 7  # bloqueado más de 7 días (taller, embarcado a destino…): se cierra el pedido
@@ -411,7 +432,13 @@ def _tarifa(s: Servicio, tarifas: list, fecha: str):
     for t in tarifas:
         if t["_s"] != s.servicio:
             continue
-        if all(_num(t.get(k)) is None for k in ("Precio venta €", "Coste €")) and not t.get("Proveedor") \
+        k = 0
+        if t.get("_hoja") == TRAMOS:
+            if not (_txt_ref(t.get("Ref. producto")) or _int(t.get("ID producto"))):
+                continue  # tramo aún sin producto
+            cod = L.norm(s.conductor_codigo or "")
+            k = 0 if t["_k"] in ("*", "") else 2 if t["_k"] == cod else -9  # acarreo: según quién lo lleva
+        elif all(_num(t.get(k)) is None for k in ("Precio venta €", "Coste €")) and not t.get("Proveedor") \
                 and L.norm(t.get("¿Se factura?") or "") != "NO":
             continue  # fila de tramo aún sin rellenar
         desde = t.get("Vigente desde")
@@ -419,7 +446,7 @@ def _tarifa(s: Servicio, tarifas: list, fecha: str):
             continue
         c = {"Cargado": "CARGADO", "Vacío": "VACIO"}.get(s.cargado, "")
         p = (2 if t["_o"] == o else 0 if t["_o"] == "*" else -9) + (2 if t["_d"] == d else 0 if t["_d"] == "*" else -9) \
-            + (1 if t["_c"] == c else 0 if t["_c"] in ("*", "") else -9)
+            + (1 if t["_c"] == c else 0 if t["_c"] in ("*", "") else -9) + k
         if p >= 0 and p > puntos:
             mejor, puntos = t, p
     return mejor
@@ -491,8 +518,158 @@ def partir_trenes(servicios: list[Servicio], tablas: dict) -> list[Servicio]:
     return servicios
 
 
+def _tarifa_paso(s: Servicio, tablas: dict):
+    """Sale desde una terminal de paso (SL ZGZA → LEIXOES): vale la tarifa del mismo destino si solo hay una."""
+    if s.servicio != "TREN" or tablas["tipos"].get(L.norm(s.origen or "")) != "TERMINAL DE PASO":
+        return None
+    c = {"Cargado": "CARGADO", "Vacío": "VACIO"}.get(s.cargado, "")
+    cand = [x for x in tablas["tarifas"] if x["_s"] == "TREN" and x["_d"] == L.norm(s.destino or "")
+            and x["_c"] in (c, "*", "") and (x.get("ID producto") or _txt_ref(x.get("Ref. producto")))]
+    if cand and len({x.get("ID producto") or _txt_ref(x.get("Ref. producto")) for x in cand}) == 1:
+        s.notas.append(f"tarifa de {cand[0].get('Origen')} → {s.destino}: sale desde una terminal de paso")
+        return cand[0]
+    return None
+
+
+def _motivo_informativo(s: Servicio, cond: dict) -> str | None:
+    """Por qué un servicio va como línea informativa (a 0 €), o None si se cobra."""
+    if s.servicio == "BLOQUEO":
+        return f"bloqueado ({s.texto})"
+    if s.forzar == "NOFACT":
+        return "marcado NOFACT en la celda"
+    if s.forzar == "FACT":
+        s.se_factura = "SÍ"
+        if s.cancelada:
+            s.notas.append("cancelada pero se factura (FACT)")
+        return None
+    if s.cancelada:
+        return "cancelada"
+    if s.servicio == "CARRETERA":
+        return "la hace CVA y la cobra a Carburos"
+    if s.servicio == "DESCARGA":
+        return "descarga por medios del cliente"  # siempre línea de seguimiento: la descarga no la hacemos nosotros
+    if L.norm(cond.get("Tipo") or "").startswith("INFORMATIVO"):
+        return f"lo lleva {cond.get('Nombre') or cond.get('Nombre en Odoo') or s.conductor_codigo} y no lo facturamos nosotros"
+    if s.se_factura == "NO":
+        return "no se factura"
+    return None
+
+
+def _informativo(s: Servicio, motivo: str, tablas: dict) -> None:
+    info = tablas["productos"].get("INFORMATIVO", {})
+    s.producto, s.producto_id = info.get("Producto en Odoo"), _int(info.get("ID producto"))
+    s.precio, s.coste, s.proveedor, s.proveedor_id = 0.0, 0.0, None, None
+    s.conductor = s.conductor_id = s.tractora = s.tractora_id = None
+    s.cantidad, s.unidad = 1.0, "servicio"
+    s.notas.append(f"Informativo: {motivo}")
+    s.falta = [] if s.producto_id else ["crear en Odoo el producto informativo"]
+    s.ir = {f: ref(TRAMOS if tablas.get("nueva") else "PRODUCTOS", "Ref. producto", info.get("_fila")) for f in s.falta}
+    s.estado = "INFORMATIVO"
+
+
+def _tarificar_nueva(s: Servicio, tablas: dict) -> None:
+    """Excel simplificada: TRAMOS dice el producto (y el proveedor del tren), el código de la celda dice quién lo lleva
+    (CÓDIGOS) y Odoo manda en el precio de venta (el del producto) y en el coste (el del proveedor en el producto)."""
+    precios, costes = tablas.get("precios") or {}, tablas.get("costes") or {}
+    t = _tarifa(s, tablas["tarifas"], s.fecha) or _tarifa_paso(s, tablas)
+    info_id = _int((tablas["productos"].get("INFORMATIVO") or {}).get("ID producto"))
+    s.producto, s.producto_id = (t.get("Producto en Odoo"), _int(t.get("ID producto"))) if t else (None, None)
+    es_seg = bool(t) and ((info_id and s.producto_id == info_id) or L.norm(_txt_ref(t.get("Ref. producto"))) == INFO_REF)
+    s.se_factura = "NO" if es_seg or (not t and s.servicio in PALABRAS) else "SÍ"
+    s.proveedor, s.proveedor_id = (t.get("Proveedor en Odoo"), _int(t.get("ID proveedor"))) if t else (None, None)
+    if t and _num(t.get("Km")):
+        s.cantidad, s.unidad = _num(t["Km"]), "km"
+    cod = L.norm(s.conductor_codigo or "")
+    c = tablas["conductores"].get(cod) if cod else None
+    tipo = L.norm((c or {}).get("Tipo") or "")
+    propio = bool(c) and (tipo.startswith("CONDUCTOR") or tipo == "PROPIO")
+    if c and propio:
+        # conductor propio: va el conductor (y su tractora), sin proveedor y coste 0
+        s.conductor = c.get("Nombre en Odoo") or c.get("Nombre") or cod
+        s.conductor_id = _int(c.get("ID conductor en Odoo")) or _int(c.get("ID proveedor"))
+        s.tractora, s.tractora_id = c.get("Tractora habitual"), _int(c.get("ID tractora"))
+        s.proveedor = s.proveedor_id = None
+    elif c and not tipo.startswith("INFORMATIVO"):
+        # proveedor escrito en la celda (GENT CL, acarreo de una empresa): manda sobre el del tramo
+        s.proveedor, s.proveedor_id = c.get("Nombre en Odoo") or cod, _int(c.get("ID proveedor"))
+        if s.servicio == "TRAYECTO":
+            s.conductor = s.proveedor
+    if s.chasis:
+        ch = tablas["chasis"].get(s.chasis.lstrip("R"))
+        if ch:
+            s.remolque, s.remolque_id = ch.get("Matrícula"), _int(ch.get("ID remolque en Odoo"))
+    s.origen_id = tablas["ids_ubic"].get(L.norm(s.origen or ""))
+    s.destino_id = tablas["ids_ubic"].get(L.norm(s.destino or ""))
+    s.precio = precios.get(s.producto_id) if s.producto_id else None
+    s.coste = 0.0 if propio else costes.get((s.producto_id, s.proveedor_id)) if s.producto_id and s.proveedor_id else None
+    s.analitica = None  # la pone Odoo: modelo de distribución del producto (+ LAR)
+
+    motivo = _motivo_informativo(s, c or {})
+    if motivo:
+        _informativo(s, motivo, tablas)
+        return
+    falta = []
+    if not t:
+        falta.append("tramo en TRAMOS")
+    elif not s.producto_id:
+        falta.append("producto")
+    if s.producto_id and not s.precio:
+        falta.append("precio de venta en Odoo")
+    if s.servicio == "TREN" and not s.destino:
+        falta.append("destino del tren (aún no ha llegado)")
+    if s.servicio == "TRAYECTO":
+        if not cod:
+            falta.append("código de conductor o proveedor")
+        elif not c:
+            falta.append(f"código {cod} en CÓDIGOS")
+        elif propio and not s.conductor_id:
+            falta.append(f"conductor {cod} en Odoo")
+        if s.chasis and not s.remolque_id:
+            falta.append(f"chasis {s.chasis} en CHASIS")
+    elif cod and not c and s.servicio in ("CARGA", "ESPERA"):
+        falta.append(f"código {cod} en CÓDIGOS")
+    if not propio and not s.proveedor_id and "tramo en TRAMOS" not in falta and \
+            not (s.servicio == "TRAYECTO" and not c):
+        falta.append(f"proveedor de {cod} en CÓDIGOS" if c else "proveedor")
+    if s.proveedor_id and s.producto_id and s.coste is None:
+        falta.append("coste del proveedor en Odoo")
+    if any(n.startswith("DEDUCIDO") for n in s.notas):
+        falta.append("confirmar la salida en tren (no está anotada)")
+    s.falta = falta
+    s.ir = _donde_nueva(s, falta, t, c, tablas)
+    s.estado = "LISTO PARA ODOO" if not falta else "FALTAN DATOS"
+
+
+def _donde_nueva(s: Servicio, falta: list, t, c, tablas: dict) -> dict:
+    """Dónde se arregla cada dato que falta: la fila de TRAMOS o CÓDIGOS, el producto en Odoo o la celda del día."""
+    base = tablas.get("odoo_url") or ""
+    hoja_dia = f"'{L.HOJA}'!{s.celda}" if s.celda else None
+    t_fila, c_fila = (t or {}).get("_fila"), (c or {}).get("_fila")
+    ch = tablas["chasis"].get((s.chasis or "").lstrip("R")) or {}
+    ir = {}
+    for f in falta:
+        if f in ("precio de venta en Odoo", "coste del proveedor en Odoo") and base and s.producto_id:
+            ir[f] = f"{base}/odoo/product.product/{s.producto_id}"  # se arregla en Odoo: precio o proveedor del producto
+        elif f in ("tramo en TRAMOS", "producto"):
+            ir[f] = ref(TRAMOS, "Ref. producto", t_fila)
+        elif f == "proveedor":
+            ir[f] = ref(TRAMOS, "Ref./NIF proveedor", t_fila)
+        elif f.startswith("proveedor de ") or f.startswith("conductor "):
+            ir[f] = ref(CODIGOS, "Ref./NIF en Odoo", c_fila)
+        elif f.startswith("código "):
+            ir[f] = ref(CODIGOS, "Código", None)
+        elif f.startswith("chasis "):
+            ir[f] = ref("CHASIS", "ID remolque en Odoo" if ch else "Nº en la Excel", ch.get("_fila"))
+        elif hoja_dia:
+            ir[f] = hoja_dia
+    return ir
+
+
 def tarificar(servicios: list[Servicio], tablas: dict) -> list[Servicio]:
     for s in servicios:
+        if tablas.get("nueva"):
+            _tarificar_nueva(s, tablas)
+            continue
         p = tablas["productos"].get(s.servicio, {})
         s.producto = p.get("Producto en Odoo")
         s.producto_id = _int(p.get("ID producto"))

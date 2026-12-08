@@ -79,7 +79,9 @@ def correo(hoy: dt.date, odoo_res: dict, av: dict, url_excel: str | None = None,
     def ped(x):  # nº de pedido con enlace a Odoo
         return ("html", f'<a href="{e(x["url"])}">{e(x["pedido"])}</a>') if x.get("url") else x["pedido"]
 
-    def a_excel(texto, celda):  # enlace que abre la Excel de SharePoint en esa celda
+    def a_excel(texto, celda):  # enlace que abre la Excel de SharePoint en esa celda (o Odoo, si es una dirección)
+        if celda and str(celda).startswith("http"):
+            return f'<a href="{e(celda)}">{e(texto)}</a>'
         if not (url_excel and celda):
             return e(texto)
         sep = "&" if "?" in url_excel else "?"

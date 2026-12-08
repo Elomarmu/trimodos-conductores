@@ -202,6 +202,12 @@ def llega_y_sale(texto: str, alias: dict) -> tuple[str | None, str]:
     return llegada, salida
 
 
+def _codigo_llegada(texto: str, alias: dict) -> str | None:
+    """«GENT CL-SL AMBERES»: el código que va pegado al sitio de llegada (CL = quién hace la carga)."""
+    m = RE_LLEGA_SALE.match(norm(texto))
+    return ubicacion_de(m.group(1), alias)[2] if m else None
+
+
 def marcas(texto: str) -> tuple[bool, str | None]:
     """Códigos de facturación escritos en la celda: CANCELADA, FACT (facturar) y NOFACT (no facturar)."""
     t = norm(texto)
@@ -377,7 +383,8 @@ def leer(ruta: str | Path, desde: dt.date | None = None, hasta: dt.date | None =
                 estados.append(Estado(
                     fecha=f.isoformat(), contenedor=k.matricula, codigo_corto=k.codigo_corto,
                     texto=str(celda.value).strip(), tipo="CARGA", ubicacion=llegada, hora=None, referencia=None,
-                    chasis=None, origen=None, iniciales=None, horas_espera=None, carga="CARGADO", bloqueado=False,
+                    chasis=None, origen=None, iniciales=_codigo_llegada(valor, alias), horas_espera=None, carga="CARGADO",
+                    bloqueado=False,
                     cancelada=marcas(celda.value)[0], forzar=marcas(celda.value)[1], comentario=None,
                     celda=celda.coordinate, avisos=[], reexpedicion=False, llegada=None))
                 llegada, carga = None, "CARGADO"
