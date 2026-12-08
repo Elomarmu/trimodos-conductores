@@ -106,7 +106,10 @@ def correo(hoy: dt.date, odoo_res: dict, av: dict, url_excel: str | None = None,
     cab_c = ["Pedido", "Contenedor", "Fecha", "Línea", "Qué ha cambiado"]
     fila_c = lambda x: (ped(x), x["contenedor"], f(x["fecha"]), x["linea"], x["cambio"])  # noqa: E731
     if odoo_res.get("lineas_corregidas"):
-        p.append(h3("Líneas corregidas en Odoo porque ha cambiado la Excel") +
+        p.append(h3("Líneas corregidas en Odoo (presupuestos): cambios en la Excel o en los precios de Odoo") +
+                 "<p style='font:10pt Calibri,Arial;color:#555'>«según Odoo» = el precio de venta o el coste nuevo es el que "
+                 "tiene el producto en Odoo (el coste, el de ese proveedor en el producto). «en la Excel» = ha cambiado lo "
+                 "anotado en la Excel o en TRAMOS / CÓDIGOS.</p>" +
                  tabla(cab_c, [fila_c(x) for x in odoo_res["lineas_corregidas"]]))
     if odoo_res.get("lineas_anuladas"):
         p.append(h3("Líneas anuladas en Odoo (cantidad 0): ya no salen de la Excel") +
@@ -123,14 +126,15 @@ def correo(hoy: dt.date, odoo_res: dict, av: dict, url_excel: str | None = None,
                  "vuelve a leer la Excel con los cambios y anula lo que siga sin salir de ella; lo demás se da por bueno.</p>" +
                  tabla(cab_c, [fila_c(x) for x in odoo_res["anulaciones_frenadas"]]) + boton)
     if odoo_res.get("avisos_confirmados"):
-        p.append(h3("pedidos confirmados que deberían de modificarse porque han habido cambios en la excel") +
+        p.append(h3("pedidos confirmados que deberían de modificarse porque han habido cambios en la excel o en los precios de Odoo") +
                  "<p style='font:10pt Calibri,Arial;color:#555'>Estos pedidos ya los ha revisado y confirmado el personal, así que "
-                 "el proceso no los toca. Desde ayer ha cambiado en la Excel algo suyo: corregid el pedido en Odoo o, si la "
-                 "Excel está mal, la celda. Cada cambio se avisa una vez.</p>" +
+                 "el proceso no los toca. Algo suyo ya no coincide: «en la Excel» = ha cambiado la celda o TRAMOS / CÓDIGOS "
+                 "(corregid el pedido o, si la Excel está mal, la celda); «según Odoo» = el precio de venta o el coste del "
+                 "producto en Odoo es otro (corregid el pedido o el producto en Odoo). Cada cambio se avisa una vez.</p>" +
                  tabla(cab_c, [fila_c(x) for x in odoo_res["avisos_confirmados"]]))
     if odoo_res.get("cambios_facturados"):
         p.append(h3("REVISAR A MANO: cambios en servicios ya facturados") +
-                 "<p style='font:10pt Calibri,Arial;color:#555'>La Excel ya no coincide con lo facturado. No se ha tocado nada: "
+                 "<p style='font:10pt Calibri,Arial;color:#555'>La Excel u Odoo ya no coinciden con lo facturado. No se ha tocado nada: "
                  "habría que hacer una rectificativa o corregir la celda.</p>" +
                  tabla(cab_c, [fila_c(x) for x in odoo_res["cambios_facturados"]]))
     p.append(h3("Servicios que no han pasado a Odoo por falta de datos") +
