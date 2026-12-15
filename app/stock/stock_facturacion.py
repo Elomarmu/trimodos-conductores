@@ -202,12 +202,22 @@ def clave(mes: str, documento: str) -> str:
     return f"{mes}|{documento}"
 
 
+# Meses que se facturaron a mano en Odoo antes de pasar pedidos desde la app: cuentan como facturados y no se pueden pasar.
+# Aliplast: noviembre de 2026 lo mete Noelia a mano (el inventario se hizo a mano); desde diciembre, con la app (15/12/2026).
+FACTURADO_A_MANO = {("ALIPLAST", "2026-11"): "Facturado a mano en Odoo"}
+
+
+def a_mano(cliente: str, mes: str) -> str:
+    """Texto si ese mes de ese cliente se factura a mano (fuera de la app); «» si no."""
+    return FACTURADO_A_MANO.get((cliente, mes), "")
+
+
 def con_facturado(filas: list[dict], facturado: dict[str, dict]) -> list[dict]:
     """Añade a cada fila de `por_documento` su clave y si está facturada ({facturado, fecha_facturado, referencia_factura})."""
     res = []
     for r in filas:
         k = clave(r["mes"], r["documento"])
-        f = facturado.get(k) or {}
+        f = facturado.get(k) or ({"referencia": a_mano(r["cliente"], r["mes"])} if a_mano(r["cliente"], r["mes"]) else {})
         res.append(dict(r, clave=k, facturado=bool(f), fecha_facturado=f.get("fecha", ""), referencia_factura=f.get("referencia", "")))
     return res
 

@@ -810,14 +810,15 @@ function pintarMesFacturacion() {
     const codigo = lista[0].cliente, ped = sf.pedidos[`${codigo}|${sf.mes}`];
     bloques.push(h("h2", {}, cli),
       ped ? h("p", { class: "hint" }, `Pedido en Odoo: ${ped.pedido} · ${Number(ped.importe || 0).toLocaleString("es-ES", { minimumFractionDigits: 2 })} € sin IVA · pasado el ${fechaEs((ped.enviado || "").slice(0, 10))}`) : null,
-      h("button", { class: "btn secondary", onclick: () => pasarAOdoo(codigo, cli) }, ped ? `Actualizar el pedido ${ped.pedido} en Odoo` : `Pasar a Odoo el pedido de ${lista[0].mes_txt}`));
+      lista.every((f) => f.facturado && !f.fecha_facturado) ? h("p", { class: "hint" }, `${lista[0].referencia_factura}: este mes no se pasa desde la app.`)
+        : h("button", { class: "btn secondary", onclick: () => pasarAOdoo(codigo, cli) }, ped ? `Actualizar el pedido ${ped.pedido} en Odoo` : `Pasar a Odoo el pedido de ${lista[0].mes_txt}`));
     for (const f of lista) {
       const txt = `${f.tipo} ${f.documento}${f.referencia ? " · " + (f.tipo === "Salida" ? "pedido " : "albarán ") + f.referencia : ""} · ${fechaEs(f.fecha)}`;
       const det = [f.movimientos ? `${f.movimientos} palet${f.movimientos === 1 ? "" : "s"} ${f.tipo === "Salida" ? "cargado" : "descargado"}${f.movimientos === 1 ? "" : "s"}` : null,
         f.dias ? `${f.dias} días de almacenaje (${f.palets_estocaje} palet${f.palets_estocaje === 1 ? "" : "s"})` : null].filter(Boolean).join(" · ") || "sin importe";
       bloques.push(h("div", { class: "fila" },
         h("span", {}, f.facturado ? "✅ " : "", h("b", {}, txt), h("br"), h("span", { class: "hint" }, det),
-          f.facturado ? h("br") : null, f.facturado ? h("span", { class: "hint" }, `En el pedido ${f.referencia_factura || "de Odoo"} (pasado el ${fechaEs(f.fecha_facturado)})`) : null)));
+          f.facturado ? h("br") : null, f.facturado ? h("span", { class: "hint" }, f.fecha_facturado ? `En el pedido ${f.referencia_factura || "de Odoo"} (pasado el ${fechaEs(f.fecha_facturado)})` : f.referencia_factura) : null)));
     }
   }
   if (sf.resultado && sf.resultado.mes === sf.mes) bloques.unshift(sf.resultado.html);
