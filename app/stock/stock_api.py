@@ -1501,7 +1501,7 @@ def facturacion_odoo(body: MesOdoo):
     hoy = dt.datetime.now(MADRID).date()
     controles = store.listar("control")
     _, tarifas = SO.datos_cliente(cliente)
-    lineas = SO.lineas_mes(entradas, salidas, cliente["codigo"], body.mes, hoy, tarifas, controles)
+    lineas = SO.lineas_mes(entradas, salidas, cliente["codigo"], body.mes, hoy, tarifas, controles, SO.productos_cliente(cliente))
     pedidos = store.leer("config", "odoo_pedidos") or {"pedidos": {}}
     k = f"{cliente['codigo']}|{body.mes}"
     try:

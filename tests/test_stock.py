@@ -1070,7 +1070,7 @@ def test_enviar_mes_crea_y_actualiza_el_pedido():
 
 def test_enviar_mes_sin_tarifa_ni_cliente_odoo():
     with pytest.raises(SO.ErrorOdoo, match="cliente de Odoo"):
-        SO.enviar_mes(OdooPedidos(), {}, ALIPLAST, "2026-12", [{"clave": "x", "name": "DESCARGA X", "price_unit": None}])
+        SO.enviar_mes(OdooPedidos(), {}, {"codigo": "NUEVO", "nombre": "Cliente nuevo"}, "2026-12", [{"clave": "x", "name": "DESCARGA X", "price_unit": None}])
 
 
 def test_aviso_de_otro_pedido_en_borrador():
@@ -1080,3 +1080,18 @@ def test_aviso_de_otro_pedido_en_borrador():
     lineas = SO.lineas_mes(entradas, salidas, "RAMINATRANS", "2026-12", dt.date(2026, 12, 31), SO.datos_cliente(RAMI)[1])
     g, avisos = SO.enviar_mes(odoo, {}, RAMI, "2026-12", lineas)
     assert avisos == ["Hay otro pedido de almacén en borrador, S26127888 «BECRISA»: revisa que no se facture dos veces."]
+
+
+def test_aliplast_con_sus_productos_y_tarifas():
+    entradas, salidas = _caso_diciembre()
+    ali = {"codigo": "ALIPLAST", "nombre": "Aliplast Iberia, S.L.U."}
+    for d in entradas + salidas:
+        d["cliente"] = ali
+    partner, tarifas = SO.datos_cliente(ali)
+    lineas = SO.lineas_mes(entradas, salidas, "ALIPLAST", "2026-12", dt.date(2026, 12, 31), tarifas, productos=SO.productos_cliente(ali))
+    assert partner == 19005
+    assert {(l["name"].split(" ")[0], l["product_id"], l["price_unit"]) for l in lineas} == {
+        ("ESTOCAJE", 1682, 0.12), ("DESCARGA", 2362, 2.4), ("CARGA", 2362, 2.4)}
+    odoo = OdooPedidos()
+    g, _ = SO.enviar_mes(odoo, {}, ali, "2026-12", lineas)
+    assert odoo.pedidos[g["pedido_id"]]["partner_id"] == 19005
