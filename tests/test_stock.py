@@ -946,3 +946,28 @@ def test_facturacion_por_albaran():
     resumen, _ = F.facturacion_mensual([e1, e2], [s1, s2], dt.date(2026, 12, 31))
     assert sum(r["dias"] for (m, _), r in ((k, dict(zip(("mov", "pal", "dias"), v))) for k, v in filas.items()) if m == "2026-12") == \
         next(x["cantidad"] for x in resumen if x["mes"] == "2026-12" and x["clave"] == "estocaje_palet_dia")
+
+
+def test_marcar_facturado(cliente, enviados):
+    store = A.get_store()
+    e = entrada_cerrada("E-2026-0001", "2026-11-20", n=2)
+    store.escribir("entrada", e["id"], e)
+    s = _salida_cargada("S-2026-0001", ["E-2026-0001-01"], "2026-12-10T09:00")
+    store.escribir("salida", s["id"], s)
+    filas = cliente.get("/api/stock/facturacion/mensual").json()["filas"]
+    assert {f["clave"] for f in filas} >= {"2026-11|E-2026-0001", "2026-12|S-2026-0001"} and not any(f["facturado"] for f in filas)
+    r = cliente.post("/api/stock/facturacion/marcar", json={"claves": ["2026-11|E-2026-0001"], "referencia": "S26120001"})
+    assert r.status_code == 200, r.text
+    hecha = next(f for f in r.json()["filas"] if f["clave"] == "2026-11|E-2026-0001")
+    assert hecha["facturado"] and hecha["referencia_factura"] == "S26120001"
+    assert any(d["evento"] == "libro" for d in enviados)   # se rehace la Excel de control
+    assert cliente.post("/api/stock/facturacion/marcar", json={"claves": ["cualquier cosa"]}).status_code == 400
+    # en la Excel: columna Facturado por albarán y estado del mes en el resumen
+    libro = openpyxl.load_workbook(io.BytesIO(X.libro_control(store.listar("entrada"), store.listar("salida"), CLIENTES, hoy=dt.date(2026, 12, 15),
+                                                              facturado=A._facturado(store))))["FACTURACIÓN"]
+    texto = [[c for c in fila if c is not None] for fila in libro.iter_rows(values_only=True)]
+    assert any("E-2026-0001" in f and "Noviembre 2026" in f and "Sí" in f and "S26120001" in f for f in texto)
+    assert any("Noviembre 2026" in f and "Almacenaje" in f and "Sí" in f for f in texto)
+    # desmarcar
+    r = cliente.post("/api/stock/facturacion/marcar", json={"claves": ["2026-11|E-2026-0001"], "facturado": False})
+    assert not next(f for f in r.json()["filas"] if f["clave"] == "2026-11|E-2026-0001")["facturado"]

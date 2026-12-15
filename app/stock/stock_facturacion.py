@@ -191,3 +191,29 @@ def por_documento(entradas: list[dict], salidas: list[dict], hoy: dt.date, contr
         else:
             fila(f["mes"], f["cliente"], f["documento"])["movimientos"] += f["cantidad"]
     return sorted(filas.values(), key=lambda r: (r["mes"], r["cliente"], r["fecha"], r["documento"]))
+
+
+# ---- marcado de «facturado» (se guarda en la app, documento config/facturado; la Excel solo lo muestra) ------------------
+# Cada línea a facturar es un albarán de entrada o salida en un mes: clave «AAAA-MM|documento».
+# Hoy se marca a mano desde la app; cuando se pasen los pedidos a Odoo, se marcará solo con el pedido creado.
+
+def clave(mes: str, documento: str) -> str:
+    return f"{mes}|{documento}"
+
+
+def con_facturado(filas: list[dict], facturado: dict[str, dict]) -> list[dict]:
+    """Añade a cada fila de `por_documento` su clave y si está facturada ({facturado, fecha_facturado, referencia_factura})."""
+    res = []
+    for r in filas:
+        k = clave(r["mes"], r["documento"])
+        f = facturado.get(k) or {}
+        res.append(dict(r, clave=k, facturado=bool(f), fecha_facturado=f.get("fecha", ""), referencia_factura=f.get("referencia", "")))
+    return res
+
+
+def estado_resumen(filas: list[dict]) -> dict[tuple[str, str], str]:
+    """«Sí», «No» o «Parcial (x de y)» por (mes, cliente), a partir de las filas por albarán con `facturado`."""
+    grupos: dict[tuple[str, str], list[bool]] = {}
+    for r in filas:
+        grupos.setdefault((r["mes"], r["cliente"]), []).append(r["facturado"])
+    return {k: "Sí" if all(v) else "No" if not any(v) else f"Parcial ({sum(v)} de {len(v)} albaranes)" for k, v in grupos.items()}

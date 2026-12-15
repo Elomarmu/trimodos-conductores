@@ -41,6 +41,7 @@ Se factura a fin de mes. La hoja «FACTURACIÓN» de CONTROL ALMACEN BURRIANA.xl
 - Debajo del resumen, **una fila por albarán de entrada o salida y mes** (sin palets sueltos): movimientos (palets), palets en almacenaje y días de almacenaje. La salida lleva el almacenaje de sus palets hasta que salen; la entrada, el de sus palets que siguen en la nave a fin de mes (una entrada antigua sale cada mes solo con almacenaje).
 - **Almacenaje** (palets·día) de cada palet en el mes: Cuenta desde el día de entrada (o el día 1 si ya estaba) hasta fin de mes, o hasta su salida si sale ese mes. **El día de entrada cuenta y el de salida no** (un palet que cruza de mes no se cobra dos veces; entrar y salir el mismo día = 0 días).
 - El mes en curso sale como «Provisional» (contado hasta hoy). Precio e importe solo si la ficha del cliente tiene `tarifas`; si no, en blanco.
+- **Facturado**: se marca en la app (Oficina Burriana › Facturación), por albarán y mes, con el nº de pedido o factura de Odoo opcional; se guarda en `config/facturado` (clave «AAAA-MM|documento») y la Excel lo muestra (columnas Facturado, Fecha facturado y Pedido / factura Odoo; en el resumen, Sí / No / Parcial). No se escribe en la Excel: se rehace sola. Cuando se pasen los pedidos a Odoo, se marcará automáticamente con el pedido creado.
 - Código: `stock_facturacion.facturacion_mensual`. Nada se envía a Odoo todavía.
 
 ## Fechas de entrada y salida (editables)

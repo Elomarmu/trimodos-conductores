@@ -38,6 +38,7 @@ $("st-entradas").addEventListener("click", () => { go("stock-entradas"); cargarE
 $("st-salidas").addEventListener("click", () => { go("stock-salidas"); cargarSalidas(); });
 $("st-stock").addEventListener("click", () => { go("stock-actual"); cargarStock(); });
 $("st-clientes").addEventListener("click", () => { go("stock-clientes"); cargarClientes(); });
+$("st-facturacion").addEventListener("click", () => { go("stock-facturacion"); cargarFacturacion(); });
 
 // ---------- clientes ----------
 async function cargarClientes() {
@@ -769,3 +770,62 @@ $("sin2-guardar").addEventListener("click", async () => {
   if (tipo === "entrada") pintarEntrada(r); else pintarSalida(r);
   go(vuelta);
 });
+
+
+// ---------- facturación: marcar qué albaranes (por mes) están facturados ----------
+const sf = { filas: [], mes: "" };
+async function cargarFacturacion() {
+  const r = await conCarga("Calculando la facturación…", () => api("/api/stock/facturacion/mensual"));
+  if (r) pintarFacturacion(r.filas);
+}
+function pintarFacturacion(filas) {
+  sf.filas = filas;
+  const meses = [...new Set(filas.map((f) => f.mes))].sort().reverse();
+  if (!meses.includes(sf.mes)) {   // por defecto, el último mes cerrado con algo pendiente; si no, el más reciente
+    const pend = meses.find((m) => filas.some((f) => f.mes === m && !f.facturado && !f.provisional));
+    sf.mes = pend || meses[0] || "";
+  }
+  $("sf-mes").replaceChildren(...meses.map((m) => {
+    const fm = filas.filter((f) => f.mes === m), hechas = fm.filter((f) => f.facturado).length;
+    return h("option", { value: m, selected: m === sf.mes }, `${fm[0].mes_txt} · ${hechas} de ${fm.length} facturadas`);
+  }));
+  pintarMesFacturacion();
+}
+function pintarMesFacturacion() {
+  const fm = sf.filas.filter((f) => f.mes === sf.mes);
+  $("sf-aviso").hidden = !fm.some((f) => f.provisional);
+  $("sf-aviso").textContent = "Mes en curso: el almacenaje está contado hasta hoy y cambiará hasta fin de mes.";
+  const porCliente = {};
+  fm.forEach((f) => (porCliente[f.cliente_nombre] = porCliente[f.cliente_nombre] || []).push(f));
+  const bloques = [];
+  for (const [cli, lista] of Object.entries(porCliente)) {
+    const pendientes = lista.filter((f) => !f.facturado);
+    bloques.push(h("h2", {}, cli), pendientes.length ? h("label", { class: "hint" }, h("input", { type: "checkbox", onchange: (ev) =>
+      document.querySelectorAll(`input[data-cli="${CSS.escape(cli)}"]`).forEach((c) => { c.checked = ev.target.checked; }) }), " Seleccionar todas las pendientes de " + cli) : null);
+    for (const f of lista) {
+      const txt = `${f.tipo} ${f.documento}${f.referencia ? " · " + (f.tipo === "Salida" ? "pedido " : "albarán ") + f.referencia : ""} · ${fechaEs(f.fecha)}`;
+      const det = [f.movimientos ? `${f.movimientos} palet${f.movimientos === 1 ? "" : "s"} ${f.tipo === "Salida" ? "cargados" : "descargados"}` : null,
+        f.dias ? `${f.dias} días de almacenaje (${f.palets_estocaje} palet${f.palets_estocaje === 1 ? "" : "s"})` : null].filter(Boolean).join(" · ") || "sin importe";
+      bloques.push(h("div", { class: "fila" },
+        h("span", {}, f.facturado ? "✅ " : "", h("b", {}, txt), h("br"), h("span", { class: "hint" }, det),
+          f.facturado ? h("br") : null, f.facturado ? h("span", { class: "hint" }, `Facturada el ${fechaEs(f.fecha_facturado)}${f.referencia_factura ? " · " + f.referencia_factura : ""}`) : null),
+        f.facturado ? h("button", { class: "btn ghost small", onclick: () => desmarcarFacturado(f) }, "Desmarcar")
+          : h("input", { type: "checkbox", "data-clave": f.clave, "data-cli": cli, "aria-label": "Facturada " + f.documento })));
+    }
+  }
+  const visibles = bloques.filter(Boolean);
+  $("sf-lista").replaceChildren(...(visibles.length ? visibles : [h("p", { class: "hint" }, "No hay nada que facturar.")]));
+}
+$("sf-mes").addEventListener("change", () => { sf.mes = $("sf-mes").value; pintarMesFacturacion(); });
+$("sf-marcar").addEventListener("click", async () => {
+  const claves = [...document.querySelectorAll("#sf-lista input[data-clave]:checked")].map((c) => c.dataset.clave);
+  if (!claves.length) return showError("Marca primero las líneas que ya están facturadas.");
+  const r = await conCarga("Guardando…", () => post("/api/stock/facturacion/marcar", { claves, facturado: true, referencia: $("sf-ref").value.trim() }));
+  if (r) { $("sf-ref").value = ""; pintarFacturacion(r.filas); }
+});
+function desmarcarFacturado(f) {
+  confirmar(`${f.tipo} ${f.documento} (${f.mes_txt}) volverá a quedar pendiente de facturar.`, "Sí, desmarcar", async () => {
+    const r = await conCarga("Guardando…", () => post("/api/stock/facturacion/marcar", { claves: [f.clave], facturado: false }));
+    if (r) pintarFacturacion(r.filas);
+  });
+}

@@ -745,7 +745,7 @@ def _enviar_entrada(store, e: dict) -> tuple[bool, list[dict]]:
     entradas, salidas, cli = _todo(store)
     carpeta = X.carpeta(e)
     archivos = [{"nombre": X.nombre_entrada(e), "carpeta": carpeta, "correo": True, "b64": base64.b64encode(X.excel_entrada(e)).decode()},
-                {"nombre": X.LIBRO, "carpeta": "", "correo": False, "b64": base64.b64encode(X.libro_control(entradas, salidas, cli, controles=store.listar("control"))).decode()}]
+                {"nombre": X.LIBRO, "carpeta": "", "correo": False, "b64": base64.b64encode(X.libro_control(entradas, salidas, cli, controles=store.listar("control"), facturado=_facturado(store))).decode()}]
     inc_html, cids = _incidencias_correo(store, e)
     fotos = _fotos_envio(store, e, carpeta, cids)
     lineas = R.estado_lineas(e)
@@ -1132,7 +1132,7 @@ def _enviar_salida(store, s: dict) -> tuple[bool, list[dict]]:
     entradas, salidas, cli = _todo(store)
     carpeta = X.carpeta(s)
     archivos = [{"nombre": X.nombre_salida(s), "carpeta": carpeta, "correo": True, "b64": base64.b64encode(X.excel_salida(s)).decode()},
-                {"nombre": X.LIBRO, "carpeta": "", "correo": False, "b64": base64.b64encode(X.libro_control(entradas, salidas, cli, controles=store.listar("control"))).decode()}]
+                {"nombre": X.LIBRO, "carpeta": "", "correo": False, "b64": base64.b64encode(X.libro_control(entradas, salidas, cli, controles=store.listar("control"), facturado=_facturado(store))).decode()}]
     inc_html, cids = _incidencias_correo(store, s)
     fotos = _fotos_envio(store, s, carpeta, cids)
     lineas = R.estado_lineas_salida(s)
@@ -1340,7 +1340,7 @@ def control_cerrar(ident: str, body: CerrarControl):
              + (f"<p style='{estilo};color:#C00000'>Se han dado de baja {len(bajas)} palets del stock.</p>" if bajas else f"<p style='{estilo}'>No se ha dado de baja ningún palet.</p>")
              + (f"<p style='{estilo}'><i>{html.escape(c['nota_cierre'])}</i></p>" if c["nota_cierre"] else "")
              + f"<p style='{estilo};color:#595959'>{html.escape(R.ALMACEN)}.</p>")
-    libro = {"nombre": X.LIBRO, "carpeta": "", "correo": False, "b64": base64.b64encode(X.libro_control(entradas, salidas, cli, controles=store.listar("control"))).decode()}
+    libro = {"nombre": X.LIBRO, "carpeta": "", "correo": False, "b64": base64.b64encode(X.libro_control(entradas, salidas, cli, controles=store.listar("control"), facturado=_facturado(store))).decode()}
     enviado = enviar_n8n({"evento": "control_cerrado", "carpeta": "", "asunto": f"Almacén Burriana · Control de inventario {c['id']} · {c['cliente']['nombre']}"
                           + (f" · {len(res['faltan'])} faltan" if res["faltan"] else ""), "html": html_, "archivos": [libro], "fotos": [], "para": destinatarios_inventario()})
     log.info("control %s cerrado: %s contados, %s faltan, %s sobran, bajas=%s", c["id"], res["contados"], len(res["faltan"]), len(res["sobran"]), len(bajas))
@@ -1420,10 +1420,54 @@ def libro():
     """Rehace CONTROL ALMACEN BURRIANA.xlsx en SharePoint (por si se ha tocado a mano o falló un envío)."""
     store = get_store()
     entradas, salidas, cli = _todo(store)
-    contenido = X.libro_control(entradas, salidas, cli, controles=store.listar("control"))
+    contenido = X.libro_control(entradas, salidas, cli, controles=store.listar("control"), facturado=_facturado(store))
     enviado = enviar_n8n({"evento": "libro", "correo": False, "asunto": "", "html": "", "archivos": [
         {"nombre": X.LIBRO, "carpeta": "", "correo": False, "b64": base64.b64encode(contenido).decode()}], "fotos": []})
     return {"enviado": enviado, "archivo": {"nombre": X.LIBRO, "b64": base64.b64encode(contenido).decode()}}
+
+
+def _facturado(store) -> dict:
+    return (store.leer("config", "facturado") or {}).get("lineas") or {}
+
+
+class MarcarFacturado(BaseModel):
+    claves: list[str] = Field(min_length=1, max_length=500)        # «AAAA-MM|documento»
+    facturado: bool = True
+    referencia: str = Field("", max_length=60)                     # nº de pedido o factura de Odoo (opcional)
+
+
+@router.get("/facturacion/mensual")
+def facturacion_mensual():
+    """Lo que hay que facturar por albarán de entrada o salida y mes, con lo ya marcado como facturado."""
+    store = get_store()
+    entradas, salidas, cli = _todo(store)
+    hoy = dt.datetime.now(MADRID).date()
+    nombres = {c["codigo"]: c["nombre"] for c in cli}
+    filas = F.con_facturado(F.por_documento(entradas, salidas, hoy, store.listar("control")), _facturado(store))
+    for r in filas:
+        r["cliente_nombre"] = nombres.get(r["cliente"], r["cliente"])
+        r["mes_txt"] = F.nombre_mes(r["mes"])
+    return {"filas": sorted(filas, key=lambda r: (r["mes"], r["cliente_nombre"], r["fecha"], r["documento"]), reverse=False)}
+
+
+@router.post("/facturacion/marcar")
+def facturacion_marcar(body: MarcarFacturado):
+    """Marca (o desmarca) líneas como facturadas y rehace la Excel de control. Más adelante lo hará el paso a Odoo."""
+    store = get_store()
+    doc = store.leer("config", "facturado") or {"lineas": {}}
+    lineas = doc.setdefault("lineas", {})
+    hoy = dt.datetime.now(MADRID).date().isoformat()
+    for k in body.claves:
+        if not re.fullmatch(r"\d{4}-\d{2}\|[A-Z]+-\d{4}-\d+", k):
+            raise AppError(f"Línea no válida: {k}", 400, "clave_invalida")
+        if body.facturado:
+            lineas[k] = {"fecha": hoy, "referencia": body.referencia.strip(), "marcado": ahora()}
+        else:
+            lineas.pop(k, None)
+    store.escribir("config", "facturado", doc)
+    log.info("facturación: %s líneas %s (%s)", len(body.claves), "facturadas" if body.facturado else "desmarcadas", body.referencia)
+    _rehacer_libro(store)
+    return facturacion_mensual()
 
 
 @router.get("/facturacion")

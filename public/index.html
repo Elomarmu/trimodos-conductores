@@ -392,7 +392,20 @@
   <button id="st-salidas" class="btn primary">Salidas</button>
   <button id="st-stock" class="btn secondary">Inventario</button>
   <button id="st-clientes" class="btn secondary">Clientes del almacén</button>
+  <button id="st-facturacion" class="btn secondary solo-oficina">Facturación</button>
   <button class="btn ghost" data-go="menu">Volver al menú</button>
+</main>
+
+<!-- Stock Burriana: facturación (qué albaranes de entrada o salida se han facturado ya; se refleja en la Excel de control) -->
+<main id="s-stock-facturacion" class="screen" hidden>
+  <h1>Facturación del almacén</h1>
+  <p class="hint">Cada línea es un albarán de entrada o de salida en un mes, con sus movimientos y días de almacenaje. Marca las que ya están facturadas: se ve en la hoja FACTURACIÓN de la Excel de control.</p>
+  <div class="field"><label for="sf-mes">Mes</label><select id="sf-mes"></select></div>
+  <p id="sf-aviso" class="banner warn" hidden></p>
+  <div id="sf-lista" class="lista"></div>
+  <div class="field"><label for="sf-ref">Nº de pedido o factura de Odoo (opcional)</label><input id="sf-ref" type="text" maxlength="60" autocomplete="off"></div>
+  <button id="sf-marcar" class="btn primary">Marcar como facturadas las seleccionadas</button>
+  <button class="btn ghost" data-go="stock">Volver</button>
 </main>
 
 <!-- Stock Burriana: entradas (la oficina carga el albarán; el almacén las descarga) -->
