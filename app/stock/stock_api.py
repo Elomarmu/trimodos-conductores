@@ -1443,12 +1443,6 @@ def _facturado(store) -> dict:
     return (store.leer("config", "facturado") or {}).get("lineas") or {}
 
 
-class MarcarFacturado(BaseModel):
-    claves: list[str] = Field(min_length=1, max_length=500)        # «AAAA-MM|documento»
-    facturado: bool = True
-    referencia: str = Field("", max_length=60)                     # nº de pedido o factura de Odoo (opcional)
-
-
 @router.get("/facturacion/mensual")
 def facturacion_mensual():
     """Lo que hay que facturar por albarán de entrada o salida y mes, con lo ya marcado como facturado."""
@@ -1463,26 +1457,6 @@ def facturacion_mensual():
     pedidos = {k: {"pedido": v.get("pedido"), "importe": v.get("importe"), "enviado": v.get("enviado")}
                for k, v in ((store.leer("config", "odoo_pedidos") or {}).get("pedidos") or {}).items()}
     return {"filas": sorted(filas, key=lambda r: (r["mes"], r["cliente_nombre"], r["fecha"], r["documento"])), "pedidos": pedidos}
-
-
-@router.post("/facturacion/marcar")
-def facturacion_marcar(body: MarcarFacturado):
-    """Marca (o desmarca) líneas como facturadas y rehace la Excel de control. Más adelante lo hará el paso a Odoo."""
-    store = get_store()
-    doc = store.leer("config", "facturado") or {"lineas": {}}
-    lineas = doc.setdefault("lineas", {})
-    hoy = dt.datetime.now(MADRID).date().isoformat()
-    for k in body.claves:
-        if not re.fullmatch(r"\d{4}-\d{2}\|[A-Z]+-\d{4}-\d+", k):
-            raise AppError(f"Línea no válida: {k}", 400, "clave_invalida")
-        if body.facturado:
-            lineas[k] = {"fecha": hoy, "referencia": body.referencia.strip(), "marcado": ahora()}
-        else:
-            lineas.pop(k, None)
-    store.escribir("config", "facturado", doc)
-    log.info("facturación: %s líneas %s (%s)", len(body.claves), "facturadas" if body.facturado else "desmarcadas", body.referencia)
-    _rehacer_libro(store)
-    return facturacion_mensual()
 
 
 class MesOdoo(BaseModel):

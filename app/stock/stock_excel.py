@@ -174,7 +174,7 @@ def _hoja_facturacion(wb: Workbook, entradas: list[dict], salidas: list[dict], c
     por_doc = F.con_facturado(F.por_documento(entradas, salidas, hoy, controles), facturado or {})
     hecho = F.estado_resumen(por_doc)
     ws = _hoja(wb, "FACTURACIÓN", "FACTURACIÓN MENSUAL · ALMACÉN DE BURRIANA",
-               "Se marca «facturado» en la app (Oficina Burriana › Facturación), no aquí. Movimientos: palets descargados o cargados. Almacenaje: días naturales de los palets en el mes (cuentan el día de entrada y el de "
+               "Facturado = el albarán ya está en un pedido de Odoo pasado desde la app (Oficina Burriana › Facturación). Movimientos: palets descargados o cargados. Almacenaje: días naturales de los palets en el mes (cuentan el día de entrada y el de "
                "salida; entrar y salir el mismo día = 1 día). Salida: almacenaje de sus palets hasta que salen. Entrada: el de sus palets que siguen en la nave a fin de mes.", 10)
     estado = lambda prov: "Provisional (mes en curso)" if prov else "Para facturar"
     filas = sorted((dict(r, mes_txt=F.nombre_mes(r["mes"]), cliente=nombres.get(r["cliente"], r["cliente"]), estado=estado(r["provisional"]),
