@@ -72,7 +72,7 @@ KG = "#,##0"
 # ---- libro de control ----------------------------------------------------------------------------------------------
 
 def libro_control(entradas: list[dict], salidas: list[dict], clientes: list[dict], hoy: dt.date | None = None,
-                  generado: dt.datetime | None = None, controles: list[dict] | None = None) -> bytes:
+                  generado: dt.datetime | None = None, controles: list[dict] | None = None, facturado: dict | None = None) -> bytes:
     hoy = hoy or dt.date.today()
     existencias = R.stock(entradas, salidas, controles)
     cuando = f"{generado or dt.datetime.now():%d/%m/%Y %H:%M}"
@@ -153,7 +153,7 @@ def libro_control(entradas: list[dict], salidas: list[dict], clientes: list[dict
     _apaisada(ws)
 
     # FACTURACIÓN: lo que hay que facturar cada mes (manipulación de entrada y salida, y almacenaje)
-    _hoja_facturacion(wb, entradas, salidas, clientes, hoy, controles)
+    _hoja_facturacion(wb, entradas, salidas, clientes, hoy, controles, facturado or {})
 
     # CLIENTES
     ws = _hoja(wb, "CLIENTES", "CLIENTES DEL ALMACÉN", "Los nombres y alias sirven para reconocer al cliente en los albaranes.", 4)
@@ -163,30 +163,36 @@ def libro_control(entradas: list[dict], salidas: list[dict], clientes: list[dict
     return X._guardar(wb)
 
 
-def _hoja_facturacion(wb: Workbook, entradas: list[dict], salidas: list[dict], clientes: list[dict], hoy: dt.date, controles: list[dict] | None):
+def _hoja_facturacion(wb: Workbook, entradas: list[dict], salidas: list[dict], clientes: list[dict], hoy: dt.date, controles: list[dict] | None,
+                      facturado: dict | None = None):
     """Resumen por mes y cliente, y debajo lo que factura cada albarán de entrada o salida (movimientos y días de almacenaje
     de sus palets). Sin palets sueltos."""
     nombres = {c["codigo"]: c["nombre"] for c in clientes}
     tarifas = {c["codigo"]: c["tarifas"] for c in clientes if c.get("tarifas")}
     resumen, _ = F.facturacion_mensual(entradas, salidas, hoy, controles, tarifas)
+    por_doc = F.con_facturado(F.por_documento(entradas, salidas, hoy, controles), facturado or {})
+    hecho = F.estado_resumen(por_doc)
     ws = _hoja(wb, "FACTURACIÓN", "FACTURACIÓN MENSUAL · ALMACÉN DE BURRIANA",
-               "Movimientos: palets descargados o cargados. Almacenaje: días naturales de los palets en el mes (cuenta el día de entrada, "
+               "Se marca «facturado» en la app (Oficina Burriana › Facturación), no aquí. Movimientos: palets descargados o cargados. Almacenaje: días naturales de los palets en el mes (cuenta el día de entrada, "
                "no el de salida). Salida: almacenaje de sus palets hasta que salen. Entrada: el de sus palets que siguen en la nave a fin de mes.", 10)
     estado = lambda prov: "Provisional (mes en curso)" if prov else "Para facturar"
-    filas = sorted((dict(r, mes_txt=F.nombre_mes(r["mes"]), cliente=nombres.get(r["cliente"], r["cliente"]), estado=estado(r["provisional"])) for r in resumen),
+    filas = sorted((dict(r, mes_txt=F.nombre_mes(r["mes"]), cliente=nombres.get(r["cliente"], r["cliente"]), estado=estado(r["provisional"]),
+                         facturado=hecho.get((r["mes"], r["cliente"]), "No")) for r in resumen),
                    key=lambda r: (-int(r["mes"].replace("-", "")), r["cliente"], list(F.CONCEPTOS).index(r["clave"])))
     ws.cell(4, 1, "RESUMEN POR MES Y CLIENTE").font = Font(bold=True, color=M.TEAL_OSCURO, size=12)
     fin = _tabla(ws, 5, [("mes_txt", "Mes", 16), ("cliente", "Cliente", 30), ("concepto", "Concepto", 32), ("cantidad", "Cantidad", 11), ("unidad", "Unidad", 11),
-                         ("precio", "Precio", 10), ("importe", "Importe", 12), ("estado", "Estado", 26)], filas,
-                 relleno=lambda f: X.AMARILLO if f["provisional"] else None, formatos={"precio": "#,##0.00 €", "importe": "#,##0.00 €"})
+                         ("precio", "Precio", 10), ("importe", "Importe", 12), ("estado", "Estado", 26), ("facturado", "Facturado", 24)], filas,
+                 relleno=lambda f: X.VERDE if f["facturado"] == "Sí" else (X.AMARILLO if f["provisional"] else None),
+                 formatos={"precio": "#,##0.00 €", "importe": "#,##0.00 €"})
     ws.cell(fin + 1, 1, "POR ALBARÁN DE ENTRADA O SALIDA").font = Font(bold=True, color=M.TEAL_OSCURO, size=12)
-    filas = sorted((dict(r, mes_txt=F.nombre_mes(r["mes"]), cliente=nombres.get(r["cliente"], r["cliente"]), estado=estado(r["provisional"]))
-                    for r in F.por_documento(entradas, salidas, hoy, controles)),
+    filas = sorted((dict(r, mes_txt=F.nombre_mes(r["mes"]), cliente=nombres.get(r["cliente"], r["cliente"]), estado=estado(r["provisional"]),
+                         facturado_txt="Sí" if r["facturado"] else "No", fecha_facturado=r["fecha_facturado"]) for r in por_doc),
                    key=lambda r: (-int(r["mes"].replace("-", "")), r["cliente"], r["fecha"], r["documento"]))
     _tabla(ws, fin + 2, [("mes_txt", "Mes", 16), ("cliente", "Cliente", 30), ("tipo", "Tipo", 18), ("documento", "Documento", 14), ("referencia", "Albarán / pedido cliente", 22),
                          ("fecha", "Fecha", 11), ("movimientos", "Movimientos (palets)", 13), ("palets_estocaje", "Palets en almacenaje", 13),
-                         ("dias", "Días de almacenaje (palet·día)", 16), ("estado", "Estado", 26)], filas,
-           relleno=lambda f: X.VERDE if f["tipo"] == "Entrada" else (X.ROJO if f["tipo"] == "Salida" else None))
+                         ("dias", "Días de almacenaje (palet·día)", 16), ("estado", "Estado", 26), ("facturado_txt", "Facturado", 11),
+                         ("fecha_facturado", "Fecha facturado", 13), ("referencia_factura", "Pedido / factura Odoo", 20)], filas,
+           relleno=lambda f: X.VERDE if f["facturado"] else None)
     ws.freeze_panes = None
     _apaisada(ws)
 
