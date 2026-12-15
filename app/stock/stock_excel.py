@@ -16,6 +16,7 @@ from openpyxl.utils import get_column_letter
 from ..pr import marca as M
 from ..pr import pr_excel as X
 from . import stock_facturacion as F
+from . import stock_odoo as SO
 from . import stock_reglas as R
 
 LIBRO = "CONTROL ALMACEN BURRIANA.xlsx"
@@ -168,7 +169,7 @@ def _hoja_facturacion(wb: Workbook, entradas: list[dict], salidas: list[dict], c
     """Resumen por mes y cliente, y debajo lo que factura cada albarán de entrada o salida (movimientos y días de almacenaje
     de sus palets). Sin palets sueltos."""
     nombres = {c["codigo"]: c["nombre"] for c in clientes}
-    tarifas = {c["codigo"]: c["tarifas"] for c in clientes if c.get("tarifas")}
+    tarifas = {c["codigo"]: t for c in clientes if (t := SO.datos_cliente(c)[1])}
     resumen, _ = F.facturacion_mensual(entradas, salidas, hoy, controles, tarifas)
     por_doc = F.con_facturado(F.por_documento(entradas, salidas, hoy, controles), facturado or {})
     hecho = F.estado_resumen(por_doc)

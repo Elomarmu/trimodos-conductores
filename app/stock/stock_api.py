@@ -45,6 +45,7 @@ from ..errors import AppError
 from ..pr import pr_api as PA
 from . import stock_excel as X
 from . import stock_facturacion as F
+from . import stock_odoo as SO
 from . import stock_lector as L
 from . import stock_reglas as R
 from . import stock_store as S
@@ -263,6 +264,8 @@ class ClienteIn(BaseModel):
     referencias: list[dict] | None = Field(None, max_length=600)   # catálogo: [{ref, descripcion, alias: [códigos equivalentes]}]; None = no tocar
     salida_por_palet: bool = False        # en las salidas hay que cargar los palets concretos de la petición (por código), no solo la referencia
     aviso_llegada: dict | None = None     # {activo, correo, contacto}: aviso para reenviar al cliente cuando se cierra una entrada
+    odoo_partner_id: int | None = None    # cliente en Odoo (res.partner) al que se hace el pedido del mes; None = no tocar
+    tarifas: dict | None = None           # {entrada_palet, salida_palet, estocaje_palet_dia} en €; None = no tocar
 
 
 # ---- utilidades -------------------------------------------------------------------------------------------------------
@@ -394,7 +397,10 @@ def _cliente_de(store, op: dict) -> dict | None:
 
 @router.get("/clientes")
 def get_clientes():
-    return {"clientes": clientes(get_store())}
+    lista = clientes(get_store())
+    for c in lista:   # lo que se usará para el pedido de Odoo (lo de la ficha o, si falta, lo que ya se sabe del cliente)
+        c["odoo_efectivo"], c["tarifas_efectivas"] = SO.datos_cliente(c)
+    return {"clientes": lista}
 
 
 @router.post("/clientes")
@@ -410,8 +416,15 @@ def post_cliente(body: ClienteIn):
                           "alias": [str(a).strip() for a in r.get("alias") or [] if str(a).strip()]}
                          for r in body.referencias or [] if str(r.get("ref") or "").strip()]}
     previo = R.cliente_por_codigo(lista, codigo)
+    if body.odoo_partner_id is not None:
+        c["odoo_partner_id"] = body.odoo_partner_id or None
+    if body.tarifas is not None:
+        c["tarifas"] = {k: float(v) for k, v in body.tarifas.items() if k in F.CONCEPTOS and v not in (None, "") and float(v) >= 0}
     if previo:
-        c["odoo_partner_id"] = previo.get("odoo_partner_id")
+        if body.odoo_partner_id is None:
+            c["odoo_partner_id"] = previo.get("odoo_partner_id")
+        if body.tarifas is None and previo.get("tarifas"):
+            c["tarifas"] = previo["tarifas"]
         if body.referencias is None:
             c["referencias"] = previo.get("referencias") or []
         lista = [c if x["codigo"] == codigo else x for x in lista]
@@ -1447,7 +1460,9 @@ def facturacion_mensual():
     for r in filas:
         r["cliente_nombre"] = nombres.get(r["cliente"], r["cliente"])
         r["mes_txt"] = F.nombre_mes(r["mes"])
-    return {"filas": sorted(filas, key=lambda r: (r["mes"], r["cliente_nombre"], r["fecha"], r["documento"]), reverse=False)}
+    pedidos = {k: {"pedido": v.get("pedido"), "importe": v.get("importe"), "enviado": v.get("enviado")}
+               for k, v in ((store.leer("config", "odoo_pedidos") or {}).get("pedidos") or {}).items()}
+    return {"filas": sorted(filas, key=lambda r: (r["mes"], r["cliente_nombre"], r["fecha"], r["documento"])), "pedidos": pedidos}
 
 
 @router.post("/facturacion/marcar")
@@ -1468,6 +1483,44 @@ def facturacion_marcar(body: MarcarFacturado):
     log.info("facturación: %s líneas %s (%s)", len(body.claves), "facturadas" if body.facturado else "desmarcadas", body.referencia)
     _rehacer_libro(store)
     return facturacion_mensual()
+
+
+class MesOdoo(BaseModel):
+    cliente: str = Field(min_length=1, max_length=40)
+    mes: str = Field(pattern=r"^\d{4}-\d{2}$")
+
+
+@router.post("/facturacion/odoo")
+def facturacion_odoo(body: MesOdoo):
+    """Crea o actualiza en Odoo el pedido del mes del cliente (borrador) y marca sus albaranes como facturados con ese pedido."""
+    store = get_store()
+    entradas, salidas, cli = _todo(store)
+    cliente = R.cliente_por_codigo(cli, body.cliente)
+    if not cliente:
+        raise AppError("Cliente no encontrado.", 404, "cliente")
+    hoy = dt.datetime.now(MADRID).date()
+    controles = store.listar("control")
+    _, tarifas = SO.datos_cliente(cliente)
+    lineas = SO.lineas_mes(entradas, salidas, cliente["codigo"], body.mes, hoy, tarifas, controles)
+    pedidos = store.leer("config", "odoo_pedidos") or {"pedidos": {}}
+    k = f"{cliente['codigo']}|{body.mes}"
+    try:
+        nuevo, avisos = SO.enviar_mes(PA.odoo_pr(), pedidos["pedidos"].get(k) or {}, cliente, body.mes, lineas)
+    except SO.ErrorOdoo as e:
+        raise AppError(str(e), 409, "odoo_pedido")
+    pedidos["pedidos"][k] = {**nuevo, "enviado": ahora()}
+    store.escribir("config", "odoo_pedidos", pedidos)
+    if body.mes == hoy.strftime("%Y-%m"):
+        avisos.insert(0, "Mes en curso: el almacenaje está contado hasta hoy. Vuelve a pasarlo a Odoo a fin de mes.")
+    # los albaranes del mes de ese cliente quedan marcados como facturados en ese pedido
+    doc = store.leer("config", "facturado") or {"lineas": {}}
+    for r in F.por_documento(entradas, salidas, hoy, controles):
+        if r["mes"] == body.mes and r["cliente"] == cliente["codigo"]:
+            doc.setdefault("lineas", {})[F.clave(r["mes"], r["documento"])] = {"fecha": hoy.isoformat(), "referencia": nuevo["pedido"], "marcado": ahora()}
+    store.escribir("config", "facturado", doc)
+    log.info("pedido de almacén %s (%s %s): %s líneas, %s €", nuevo["pedido"], cliente["codigo"], body.mes, len(lineas), nuevo["importe"])
+    _rehacer_libro(store)
+    return {"pedido": nuevo["pedido"], "importe": nuevo["importe"], "lineas": len(lineas), "avisos": avisos, **facturacion_mensual()}
 
 
 @router.get("/facturacion")
