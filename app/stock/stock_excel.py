@@ -1,7 +1,7 @@
 """Excel del almacén de Burriana (las genera la app desde el estado; nadie escribe a mano en ellas), con la imagen de STINSA.
 
 - CONTROL ALMACEN BURRIANA.xlsx (el libro de control, en SharePoint › Almacen Burriana; se rehace tras cada entrada o salida):
-    RESUMEN STOCK · STOCK · ENTRADAS · SALIDAS · MOVIMIENTOS · CLIENTES
+    RESUMEN STOCK · STOCK · ENTRADAS · SALIDAS · MOVIMIENTOS · FACTURACIÓN · CLIENTES
 - ENTRADA E-AAAA-NNNN.xlsx: albarán del cliente frente a los palets verificados (va por correo a la oficina).
 - SALIDA S-AAAA-NNNN.xlsx: lo que se ha cargado frente a lo pedido, con la lista de palets (va por correo a la oficina).
 """
@@ -133,7 +133,7 @@ def libro_control(entradas: list[dict], salidas: list[dict], clientes: list[dict
             continue
         disc = " | ".join(s.get("discrepancias_cierre") or [])
         for l in R.estado_lineas_salida(s):
-            filas.append({"id": s["id"], "fecha": (s.get("cargada") or s["creada"])[:10], "cliente": s["cliente"]["nombre"], "pedido": s.get("referencia"),
+            filas.append({"id": s["id"], "fecha": R.fecha_salida(s), "cliente": s["cliente"]["nombre"], "pedido": s.get("referencia"),
                           "destino": s.get("destino"), "ref": l["ref"], "descripcion": l["descripcion"], "palets_pedidos": l["pedidos"],
                           "palets_cargados": l["cargados"], "kg": l["kg"], "estado": s["estado"].upper(), "discrepancias": disc,
                           "observaciones": s.get("observaciones") or ""})
@@ -152,12 +152,42 @@ def libro_control(entradas: list[dict], salidas: list[dict], clientes: list[dict
           relleno=lambda f: X.VERDE if f["tipo"] == "ENTRADA" else X.ROJO, formatos={"kg": KG})
     _apaisada(ws)
 
+    # FACTURACIÓN: lo que hay que facturar cada mes (manipulación de entrada y salida, y almacenaje)
+    _hoja_facturacion(wb, entradas, salidas, clientes, hoy, controles)
+
     # CLIENTES
     ws = _hoja(wb, "CLIENTES", "CLIENTES DEL ALMACÉN", "Los nombres y alias sirven para reconocer al cliente en los albaranes.", 4)
     _tabla(ws, 4, [("codigo", "Código", 16), ("nombre", "Nombre", 36), ("alias", "Alias", 40), ("activo", "Activo", 8)],
            [{"codigo": c["codigo"], "nombre": c["nombre"], "alias": ", ".join(c.get("alias") or []), "activo": "No" if c.get("activo") is False else "Sí"} for c in clientes])
     wb.active = 0
     return X._guardar(wb)
+
+
+def _hoja_facturacion(wb: Workbook, entradas: list[dict], salidas: list[dict], clientes: list[dict], hoy: dt.date, controles: list[dict] | None):
+    nombres = {c["codigo"]: c["nombre"] for c in clientes}
+    tarifas = {c["codigo"]: c["tarifas"] for c in clientes if c.get("tarifas")}
+    resumen, detalle = F.facturacion_mensual(entradas, salidas, hoy, controles, tarifas)
+    ws = _hoja(wb, "FACTURACIÓN", "FACTURACIÓN MENSUAL · ALMACÉN DE BURRIANA",
+               "Manipulación: palets descargados y cargados en el mes. Almacenaje: días naturales de cada palet en el mes "
+               "(desde su entrada o el día 1 hasta fin de mes o hasta su salida; el día de entrada cuenta, el de salida no).", 10)
+    filas = [dict(r, mes_txt=F.nombre_mes(r["mes"]), cliente=nombres.get(r["cliente"], r["cliente"]),
+                  estado="Provisional (mes en curso)" if r["provisional"] else "Para facturar")
+             for r in sorted(resumen, key=lambda r: (r["mes"], r["cliente"], list(F.CONCEPTOS).index(r["clave"])), reverse=False)]
+    filas.sort(key=lambda r: r["mes"], reverse=True)   # el mes más reciente arriba
+    ws.cell(4, 1, "RESUMEN POR MES Y CLIENTE").font = Font(bold=True, color=M.TEAL_OSCURO, size=12)
+    fin = _tabla(ws, 5, [("mes_txt", "Mes", 16), ("cliente", "Cliente", 30), ("concepto", "Concepto", 32), ("cantidad", "Cantidad", 11), ("unidad", "Unidad", 11),
+                         ("precio", "Precio", 10), ("importe", "Importe", 12), ("estado", "Estado", 26)], filas,
+                 relleno=lambda f: X.AMARILLO if f["provisional"] else None, formatos={"precio": "#,##0.00 €", "importe": "#,##0.00 €"})
+    ws.cell(fin + 1, 1, "DETALLE").font = Font(bold=True, color=M.TEAL_OSCURO, size=12)
+    filas = [dict(f, mes_txt=F.nombre_mes(f["mes"]), cliente=nombres.get(f["cliente"], f["cliente"]), fecha_entrada=f["fecha"] if f["clave"] == "estocaje_palet_dia" else "",
+                  fecha_mov=f["fecha"] if f["clave"] != "estocaje_palet_dia" else "", fecha_desde=f["desde"], fecha_hasta=f["hasta"])
+             for f in sorted(detalle, key=lambda f: f["mes"], reverse=True)]
+    _tabla(ws, fin + 2, [("mes_txt", "Mes", 16), ("cliente", "Cliente", 30), ("concepto", "Concepto", 32), ("cantidad", "Cantidad", 11), ("documento", "Documento", 14),
+                         ("fecha_mov", "Fecha movimiento", 13), ("palet", "Palet", 17), ("ref", "Referencia", 16), ("lote", "Lote", 14), ("fecha_entrada", "Fecha entrada", 12),
+                         ("fecha_desde", "Desde", 11), ("fecha_hasta", "Hasta", 11), ("motivo", "Hasta cuándo se cuenta", 40)], filas,
+           relleno=lambda f: X.VERDE if f["clave"] == "entrada_palet" else (X.ROJO if f["clave"] == "salida_palet" else None))
+    ws.freeze_panes = None
+    _apaisada(ws)
 
 
 # ---- Excel de una entrada ------------------------------------------------------------------------------------------
@@ -217,12 +247,13 @@ def excel_salida(s: dict) -> bytes:
     wb = Workbook()
     ws = _hoja(wb, "SALIDA", f"SALIDA {s['id']} · {s['cliente']['nombre']}", R.ALMACEN, 8, primera=True)
     datos = [("Pedido del cliente", s.get("referencia")), ("Destino", s.get("destino")), ("Transportista / matrícula", s.get("transportista")),
-             ("Fecha pedida", _fecha(s.get("fecha_pedida"))), ("Cargada", (s.get("cargada") or "")[:16].replace("T", " ")),
+             ("Fecha pedida", _fecha(s.get("fecha_pedida"))), ("Fecha de salida", _fecha(R.fecha_salida(s)) if s.get("cargada") or s.get("fecha_salida") else None),
+             ("Cargada (registro en la app)", (s.get("cargada") or "")[:16].replace("T", " ")),
              ("Incidencias en el almacén", s.get("observaciones"))]
     for i, (k, v) in enumerate(datos, start=4):
         ws.cell(i, 1, k).font = Font(bold=True, color=M.TEAL_OSCURO)
         ws.cell(i, 2, v)
-        if k == "Fecha pedida":
+        if k in ("Fecha pedida", "Fecha de salida"):
             ws.cell(i, 2).number_format = "DD/MM/YYYY"
         if k == "Incidencias en el almacén" and v:
             ws.cell(i, 2).font = Font(bold=True, color="C00000")

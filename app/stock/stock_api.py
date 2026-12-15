@@ -218,6 +218,7 @@ class Quitar(BaseModel):
 
 class Cerrar(BaseModel):
     confirmado: bool = False
+    fecha: str = Field("", max_length=10)   # salida: día de salida del almacén (vacío = hoy o la ya puesta)
     nota: str = Field("", max_length=300)
     observaciones: str | None = Field(None, max_length=1000)   # incidencias de la descarga o la carga (si vienen, sustituyen a las guardadas)
 
@@ -361,7 +362,7 @@ def _detalle_entrada(e: dict) -> dict:
 def _resumen_salida(s: dict) -> dict:
     lineas = R.estado_lineas_salida(s)
     return {"id": s["id"], "estado": s["estado"], "cliente": s["cliente"], "referencia": s.get("referencia"), "destino": s.get("destino"), "por_revisar": _por_revisar(s),
-            "creada": s["creada"], "cargada": s.get("cargada"), "pedidos": sum(l["pedidos"] for l in lineas), "cargados": sum(l["cargados"] for l in lineas),
+            "creada": s["creada"], "cargada": s.get("cargada"), "fecha_salida": s.get("fecha_salida") or (R.fecha_salida(s) if s.get("cargada") else ""), "pedidos": sum(l["pedidos"] for l in lineas), "cargados": sum(l["cargados"] for l in lineas),
             "discrepancias": len(R.discrepancias_salida(s)) if s["estado"] != R.SALIDA_CARGADA else len(s.get("discrepancias_cierre") or [])}
 
 
@@ -902,18 +903,69 @@ def entrada_cerrar(ident: str, body: Cerrar):
     return {"entrada": _detalle_entrada(e), "enviado": enviado, "para": destinatarios(), "archivos": archivos, "aviso_cliente": aviso}
 
 
-@router.post("/entradas/{ident}/fecha")
-def entrada_fecha(ident: str, body: FechaEntrada):
-    """Cambia el día de entrada en el almacén (p. ej. el camión se cargó un día y se descarga al siguiente). Solo antes de cerrarla."""
-    store = get_store()
-    e = _documento(store, "entrada", ident)
-    _esperar_abierta(e, R.ENTRADA_CERRADA, "entrada")
-    f = R.fecha(body.fecha)
+def _fecha_valida(texto: str) -> str:
+    f = R.fecha(texto)
     if not f:
         raise AppError("La fecha no es válida.", 400, "fecha_invalida")
+    if f > (dt.datetime.now(MADRID).date() + dt.timedelta(days=7)).isoformat():
+        raise AppError("La fecha es de dentro de más de una semana: revísala.", 400, "fecha_invalida")
+    return f
+
+
+def _rehacer_libro(store) -> None:
+    """Tras cambiar una fecha de algo ya cerrado: el estocaje y la facturación cambian, se rehace la Excel de control."""
+    try:
+        libro()
+    except Exception:   # noqa: BLE001 — la fecha ya está guardada; la Excel se rehará en la próxima operación
+        log.warning("no se pudo rehacer %s tras cambiar una fecha", X.LIBRO)
+
+
+@router.post("/entradas/{ident}/fecha")
+def entrada_fecha(ident: str, body: FechaEntrada):
+    """Cambia el día de entrada en el almacén (se descarga otro día, o se metió en la app un día antes o después).
+    Se puede también con la entrada cerrada (cambia el almacenaje); no puede quedar después de la salida de sus palets."""
+    store = get_store()
+    e = _documento(store, "entrada", ident)
+    if e["estado"] == R.ENTRADA_ANULADA:
+        raise AppError("Esta entrada está anulada.", 409, "anulada")
+    f = _fecha_valida(body.fecha)
+    ids = {p["id"] for p in R.activos(e)}
+    for s in store.listar("salida"):
+        if s["estado"] == R.SALIDA_CARGADA and any(p["palet_id"] in ids for p in R.palets_salida(s)) and R.fecha_salida(s) < f:
+            raise AppError(f"Palets de esta entrada salieron el {dt.date.fromisoformat(R.fecha_salida(s)):%d/%m/%Y} (salida {s['id']}): "
+                           "la entrada no puede ser posterior.", 409, "fecha_incoherente")
     e["fecha_entrada"] = f
     store.escribir("entrada", e["id"], e)
+    if e["estado"] == R.ENTRADA_CERRADA:
+        log.info("entrada %s cerrada: fecha de entrada cambiada a %s", e["id"], f)
+        _rehacer_libro(store)
     return _detalle_entrada(e)
+
+
+@router.post("/salidas/{ident}/fecha")
+def salida_fecha(ident: str, body: FechaEntrada):
+    """Día en que la mercancía sale del almacén (fin del almacenaje). Por defecto, el día en que se da por cargada; se puede
+    cambiar antes y después de cargarla. No puede ser anterior a la entrada de sus palets."""
+    store = get_store()
+    s = _documento(store, "salida", ident)
+    if s["estado"] == R.SALIDA_ANULADA:
+        raise AppError("Esta salida está anulada.", 409, "anulada")
+    f = _fecha_valida(body.fecha)
+    _salida_despues_de_entradas(store, s, f)
+    s["fecha_salida"] = f
+    store.escribir("salida", s["id"], s)
+    if s["estado"] == R.SALIDA_CARGADA:
+        log.info("salida %s cargada: fecha de salida cambiada a %s", s["id"], f)
+        _rehacer_libro(store)
+    return _detalle_salida(s)
+
+
+def _salida_despues_de_entradas(store, s: dict, f: str) -> None:
+    ids = {p["palet_id"] for p in s["palets"] if p.get("palet_id") and p.get("estado_alta") != "quitado"}
+    for e in store.listar("entrada"):
+        if any(p["id"] in ids for p in R.activos(e)) and R.fecha_entrada(e) > f:
+            raise AppError(f"Hay palets de esta salida que entraron el {dt.date.fromisoformat(R.fecha_entrada(e)):%d/%m/%Y} (entrada {e['id']}): "
+                           "la salida no puede ser anterior.", 409, "fecha_incoherente")
 
 
 @router.post("/entradas/{ident}/revisar")
@@ -1111,6 +1163,10 @@ def salida_cerrar(ident: str, body: Cerrar):
             p["aceptado"] = True
     if body.observaciones is not None:
         s["observaciones"] = body.observaciones.strip()
+    if body.fecha:
+        f = _fecha_valida(body.fecha)
+        _salida_despues_de_entradas(store, s, f)
+        s["fecha_salida"] = f
     s.update(estado=R.SALIDA_CARGADA, cargada=ahora(), discrepancias_cierre=disc, nota_cierre=body.nota.strip())
     store.escribir("salida", s["id"], s)
     enviado, archivos = _enviar_salida(store, s)
