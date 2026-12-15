@@ -25,8 +25,19 @@ PRODUCTO_ESTOCAJE = 3102          # ESTOCAJE NAVE BURRIANA
 ANALITICA = {"95671": 100}        # Almacén Burriana (ST-AL-BUR)
 EDITABLE = ("draft", "sent")
 
-# Datos de Odoo y tarifas de los clientes que ya se facturan (si la ficha del cliente en la app no los tiene).
-DATOS_CLIENTES = {"RAMINATRANS": {"odoo_partner_id": 9256, "tarifas": {"entrada_palet": 2.0, "salida_palet": 2.0, "estocaje_palet_dia": 0.20}}}
+# Datos de Odoo, productos y tarifas de los clientes que ya se facturan (la ficha del cliente en la app puede cambiar el
+# cliente de Odoo y las tarifas). Todo se cuenta por palet (decisión 15/12/2026, también Aliplast aunque allí se hable de bobinas).
+DATOS_CLIENTES = {
+    "RAMINATRANS": {"odoo_partner_id": 9256, "tarifas": {"entrada_palet": 2.0, "salida_palet": 2.0, "estocaje_palet_dia": 0.20},
+                    "productos": {"manipulacion": PRODUCTO_MANIPULACION, "estocaje": PRODUCTO_ESTOCAJE}},
+    "ALIPLAST": {"odoo_partner_id": 19005, "tarifas": {"entrada_palet": 2.40, "salida_palet": 2.40, "estocaje_palet_dia": 0.12},
+                 "productos": {"manipulacion": 2362, "estocaje": 1682}},   # MANIPULACION BOBINAS PLASTICO · ALMACENAJE DIA BURRIANA
+}
+
+
+def productos_cliente(c: dict) -> dict:
+    """Productos de Odoo de las líneas del cliente (por defecto, los de la nave de Burriana)."""
+    return {"manipulacion": PRODUCTO_MANIPULACION, "estocaje": PRODUCTO_ESTOCAJE, **((DATOS_CLIENTES.get(c["codigo"]) or {}).get("productos") or {})}
 
 
 class ErrorOdoo(Exception):
@@ -49,8 +60,10 @@ def _ddmm(fecha: str) -> str:
 
 
 def lineas_mes(entradas: list[dict], salidas: list[dict], cliente: str, mes: str, hoy: dt.date, tarifas: dict,
-               controles: list[dict] | None = None) -> list[dict]:
+               controles: list[dict] | None = None, productos: dict | None = None) -> list[dict]:
     """Líneas del pedido del mes: [{clave, name, product_id, product_uom_qty, price_unit, fecha}] en el orden en que van."""
+    manip = (productos or {}).get("manipulacion", PRODUCTO_MANIPULACION)
+    estoc = (productos or {}).get("estocaje", PRODUCTO_ESTOCAJE)
     _, detalle = F.facturacion_mensual(entradas, salidas, hoy, controles)
     detalle = [f for f in detalle if f["mes"] == mes and f["cliente"] == cliente]
     ent = {e["id"]: e for e in entradas}
@@ -59,13 +72,13 @@ def lineas_mes(entradas: list[dict], salidas: list[dict], cliente: str, mes: str
     for f in detalle:
         if f["clave"] == "entrada_palet":
             num = ent[f["documento"]]["albaran"].get("numero") or f["documento"]
-            res.append({"clave": f"D|{f['documento']}", "name": f"DESCARGA ALBARAN {num}", "product_id": PRODUCTO_MANIPULACION,
+            res.append({"clave": f"D|{f['documento']}", "name": f"DESCARGA ALBARAN {num}", "product_id": manip,
                         "product_uom_qty": f["cantidad"], "price_unit": tarifas.get("entrada_palet"), "fecha": f["fecha"],
                         "orden": (R.fecha_entrada(ent[f["documento"]]), f["documento"], 0)})
         elif f["clave"] == "salida_palet":
             s = sal.get(f["documento"])
             ref = (s or {}).get("referencia") or f["documento"]
-            res.append({"clave": f"C|{f['documento']}", "name": f"CARGA ALBARAN {ref}", "product_id": PRODUCTO_MANIPULACION,
+            res.append({"clave": f"C|{f['documento']}", "name": f"CARGA ALBARAN {ref}", "product_id": manip,
                         "product_uom_qty": f["cantidad"], "price_unit": tarifas.get("salida_palet"), "fecha": f["fecha"],
                         "orden": (f["fecha"], f["documento"], 2)})
     estocaje: dict[str, dict] = {}
@@ -78,7 +91,7 @@ def lineas_mes(entradas: list[dict], salidas: list[dict], cliente: str, mes: str
         e = ent.get(doc) or {}
         nombre = "INVENTARIO " + _ddmm(R.fecha_entrada(e)) if e.get("tipo") == "inventario" else (e.get("albaran") or {}).get("numero") or doc
         res.append({"clave": f"E|{doc}", "name": f"ESTOCAJE ALBARAN {nombre} {_ddmm(g['desde'])}-{_ddmm(g['hasta'])} {len(g['palets'])}P",
-                    "product_id": PRODUCTO_ESTOCAJE, "product_uom_qty": g["dias"], "price_unit": tarifas.get("estocaje_palet_dia"),
+                    "product_id": estoc, "product_uom_qty": g["dias"], "price_unit": tarifas.get("estocaje_palet_dia"),
                     "fecha": g["hasta"], "orden": (R.fecha_entrada(e) if e else g["desde"], doc, 1)})
     res.sort(key=lambda l: l["orden"])
     for l in res:
