@@ -300,7 +300,7 @@ def test_flujo_entrada_completo(cliente, monkeypatch, enviados):
     assert [(a["nombre"], a["correo"]) for a in e["archivos"]] == [(f"ENTRADA {ident}.xlsx", True), ("CONTROL ALMACEN BURRIANA.xlsx", False)]
     assert {f["nombre"] for f in e["fotos"]} >= {"albaran 1.jpg", "01 KK-100.jpg"} and all(f["carpeta"] == e["carpeta"] for f in e["fotos"])
     libro = openpyxl.load_workbook(io.BytesIO(base64.b64decode(e["archivos"][1]["b64"])))
-    assert libro.sheetnames == ["RESUMEN STOCK", "STOCK", "ENTRADAS", "SALIDAS", "MOVIMIENTOS", "CLIENTES"]
+    assert libro.sheetnames == ["RESUMEN STOCK", "STOCK", "ENTRADAS", "SALIDAS", "MOVIMIENTOS", "FACTURACIÓN", "CLIENTES"]
     assert libro["STOCK"].max_row == 4 + 5 and libro["MOVIMIENTOS"].max_row == 4 + 5
     # y ya no se puede tocar
     assert cliente.post(f"/api/stock/entradas/{ident}/etiqueta", json={"foto": FOTO}).status_code == 409
@@ -408,7 +408,7 @@ def test_enviar_n8n_solo_en_real(monkeypatch):
 
 def test_excel_libro_vacio():
     wb = openpyxl.load_workbook(io.BytesIO(X.libro_control([], [], CLIENTES, HOY)))
-    assert wb.sheetnames == ["RESUMEN STOCK", "STOCK", "ENTRADAS", "SALIDAS", "MOVIMIENTOS", "CLIENTES"]
+    assert wb.sheetnames == ["RESUMEN STOCK", "STOCK", "ENTRADAS", "SALIDAS", "MOVIMIENTOS", "FACTURACIÓN", "CLIENTES"]
     assert wb["CLIENTES"]["A5"].value == "KERAKOLL"
 
 
@@ -864,3 +864,85 @@ def test_correo_manda_el_albaran_sobre_el_excel_y_anade_referencias_nuevas(clien
     cliente.post(f"/api/stock/entradas/{r['id']}/anular", json={})
     r2 = cliente.post("/api/stock/correo", json=cuerpo, headers={"X-Clave": "clave-de-prueba-1"}).json()
     assert r2["resultado"] == "creada" and not r2.get("repetido") and r2["id"] != r["id"]
+
+
+# ---- fechas editables y facturación mensual (15/12/2026) ---------------------------------------------------------------
+
+def _salida_cargada(ident, palets, cargada, fecha_salida=None, cliente=KERAKOLL):
+    s = salida_base([{"ref": "KK-100", "descripcion": "", "palets": len(palets)}], cliente=cliente, ident=ident)
+    s["palets"] = [{"palet_id": pid, "estado": "ok", "ref": "KK-100", "lote": "", "sscc": "", "kg": 100} for pid in palets]
+    s.update(estado="cargada", cargada=cargada)
+    if fecha_salida:
+        s["fecha_salida"] = fecha_salida
+    return s
+
+
+def test_facturacion_mensual():
+    e1 = entrada_cerrada("E-2026-0001", "2026-11-20", n=2)            # E-2026-0001-01 y -02, desde el 20/11
+    e2 = entrada_cerrada("E-2026-0002", "2026-12-05", n=1, desde=5)   # E-2026-0002-01, entra el 5/12
+    s1 = _salida_cargada("S-2026-0001", ["E-2026-0001-01"], "2026-12-11T09:00", fecha_salida="2026-12-10")   # se metió un día tarde
+    s2 = _salida_cargada("S-2026-0002", ["E-2026-0002-01"], "2026-12-08T09:00")
+    resumen, detalle = F.facturacion_mensual([e1, e2], [s1, s2], dt.date(2026, 12, 31))
+    r = {(x["mes"], x["clave"]): x["cantidad"] for x in resumen}
+    assert r[("2026-11", "entrada_palet")] == 2 and ("2026-11", "salida_palet") not in r
+    assert r[("2026-12", "entrada_palet")] == 1 and r[("2026-12", "salida_palet")] == 2
+    alm = {(f["mes"], f["palet"]): f["cantidad"] for f in detalle if f["clave"] == "estocaje_palet_dia"}
+    assert alm[("2026-11", "E-2026-0001-01")] == 11           # del 20 al 30 de noviembre (fin de mes)
+    assert alm[("2026-12", "E-2026-0001-01")] == 9            # del 1 al 9 de diciembre: sale el 10 (fecha puesta a mano)
+    assert alm[("2026-11", "E-2026-0001-02")] == 11
+    assert alm[("2026-12", "E-2026-0001-02")] == 31           # sigue en el almacén: el mes entero
+    assert alm[("2026-12", "E-2026-0002-01")] == 3            # entra y sale el mismo mes: del 5 al 7
+    assert r[("2026-12", "estocaje_palet_dia")] == 9 + 31 + 3 and r[("2026-11", "estocaje_palet_dia")] == 22
+    assert not any(x["provisional"] for x in resumen)          # a 31/12 diciembre ya está completo
+
+
+def test_facturacion_mes_en_curso_y_tarifas():
+    e = entrada_cerrada("E-2026-0001", "2026-12-01", n=1)
+    resumen, detalle = F.facturacion_mensual([e], [], dt.date(2026, 12, 15), tarifas={"KERAKOLL": {"estocaje_palet_dia": 0.5}})
+    alm = next(x for x in resumen if x["clave"] == "estocaje_palet_dia")
+    assert alm["cantidad"] == 15 and alm["provisional"] and alm["importe"] == 7.5
+    assert "hasta hoy" in next(f for f in detalle if f["clave"] == "estocaje_palet_dia")["motivo"]
+
+
+def test_fechas_editables_en_la_app(cliente, enviados):
+    store = A.get_store()
+    e = entrada_cerrada("E-2026-0001", "2026-12-02", n=2)
+    e["fecha_entrada"] = "2026-12-02"
+    store.escribir("entrada", e["id"], e)
+    s = salida_base([{"ref": "KK-100", "descripcion": "", "palets": 1}])
+    s["palets"] = [{"palet_id": "E-2026-0001-01", "estado": "ok", "ref": "KK-100", "lote": "", "sscc": "", "kg": 100}]
+    store.escribir("salida", s["id"], s)
+    # la entrada cerrada admite otra fecha, y se rehace la Excel de control
+    r = cliente.post("/api/stock/entradas/E-2026-0001/fecha", json={"fecha": "2026-12-01"})
+    assert r.status_code == 200, r.text
+    assert r.json()["fecha_entrada"] == "2026-12-01" and any(d["evento"] == "libro" for d in enviados)
+    # fecha de salida antes de cargar: no puede ser anterior a la entrada de sus palets
+    r = cliente.post(f"/api/stock/salidas/{s['id']}/fecha", json={"fecha": "2026-11-30"})
+    assert r.status_code == 409 and r.json()["codigo"] == "fecha_incoherente"
+    r = cliente.post(f"/api/stock/salidas/{s['id']}/fecha", json={"fecha": "2026-12-10"})
+    assert r.status_code == 200 and r.json()["fecha_salida"] == "2026-12-10"
+    s = store.leer("salida", s["id"])
+    s.update(estado="cargada", cargada="2026-12-11T08:00")
+    store.escribir("salida", s["id"], s)
+    # con la salida cargada, la entrada no puede pasar a después de la salida
+    r = cliente.post("/api/stock/entradas/E-2026-0001/fecha", json={"fecha": "2026-12-12"})
+    assert r.status_code == 409 and r.json()["codigo"] == "fecha_incoherente"
+    assert F.movimientos([store.leer("entrada", "E-2026-0001")], [s])[-1]["fecha"] == "2026-12-10"
+
+
+def test_facturacion_por_albaran():
+    e1 = entrada_cerrada("E-2026-0001", "2026-11-20", n=2)
+    e2 = entrada_cerrada("E-2026-0002", "2026-12-05", n=1, desde=5)
+    s1 = _salida_cargada("S-2026-0001", ["E-2026-0001-01"], "2026-12-11T09:00", fecha_salida="2026-12-10")
+    s2 = _salida_cargada("S-2026-0002", ["E-2026-0002-01"], "2026-12-08T09:00")
+    filas = {(r["mes"], r["documento"]): (r["movimientos"], r["palets_estocaje"], r["dias"]) for r in F.por_documento([e1, e2], [s1, s2], dt.date(2026, 12, 31))}
+    assert filas == {
+        ("2026-11", "E-2026-0001"): (2, 2, 22),   # descarga de 2 palets; los 2 en la nave a fin de noviembre (11 + 11 días)
+        ("2026-12", "E-2026-0001"): (0, 1, 31),   # en diciembre solo almacenaje del palet que sigue en la nave
+        ("2026-12", "S-2026-0001"): (1, 1, 9),    # sale el 10/12: almacenaje del 1 al 9
+        ("2026-12", "E-2026-0002"): (1, 0, 0),    # descarga; su palet salió en el mismo mes (se cobra en la salida)
+        ("2026-12", "S-2026-0002"): (1, 1, 3),    # del 5 al 7
+    }
+    resumen, _ = F.facturacion_mensual([e1, e2], [s1, s2], dt.date(2026, 12, 31))
+    assert sum(r["dias"] for (m, _), r in ((k, dict(zip(("mov", "pal", "dias"), v))) for k, v in filas.items()) if m == "2026-12") == \
+        next(x["cantidad"] for x in resumen if x["mes"] == "2026-12" and x["clave"] == "estocaje_palet_dia")

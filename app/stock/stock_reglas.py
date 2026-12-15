@@ -516,12 +516,22 @@ def fecha_entrada(e: dict) -> str:
     return e.get("fecha_entrada") or (e.get("cerrada") or e.get("creada") or "")[:10]
 
 
+def fecha_salida(s: dict) -> str:
+    """Día en que la mercancía sale del almacén (fin del estocaje): la que se puso a mano, si no el día en que se dio por
+    cargada, si no el de creación."""
+    return s.get("fecha_salida") or (s.get("cargada") or s.get("creada") or "")[:10]
+
+
+def palets_salida(s: dict) -> list[dict]:
+    """Palets que salen de verdad en una salida (no quitados, verificados o aceptados)."""
+    return [p for p in s["palets"] if p.get("palet_id") and p.get("estado_alta") != "quitado" and (p["estado"] == "ok" or p.get("aceptado"))]
+
+
 def stock(entradas: list[dict], salidas: list[dict], controles: list[dict] | None = None) -> list[dict]:
     """Palets en el almacén: los verificados de entradas cerradas menos los de salidas cargadas y los dados de baja en un control
     de inventario cerrado.
     Palet de stock: {id, cliente, ref, descripcion, lote, sscc, kg, bultos, entrada, albaran, fecha_entrada}."""
-    fuera = {p["palet_id"] for s in salidas if s["estado"] == SALIDA_CARGADA for p in s["palets"]
-             if p.get("palet_id") and p.get("estado_alta") != "quitado" and (p["estado"] == "ok" or p.get("aceptado"))}
+    fuera = {p["palet_id"] for s in salidas if s["estado"] == SALIDA_CARGADA for p in palets_salida(s)}
     fuera |= bajas_control(controles)
     res = []
     for e in sorted(entradas, key=lambda e: e["id"]):

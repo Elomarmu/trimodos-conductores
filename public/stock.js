@@ -320,9 +320,23 @@ async function quitarPaletEntrada(p) {
     if (e) pintarEntrada(e);
   });
 }
-$("se-fentrada").addEventListener("change", async () => {
-  const e = await conCarga("Guardando la fecha…", () => post(`/api/stock/entradas/${encodeURIComponent(stk.entrada.id)}/fecha`, { fecha: $("se-fentrada").value }));
-  if (e) pintarEntrada(e);
+// Fechas de entrada y salida: se pueden cambiar (se metió en la app un día antes o después). Con la operación ya cerrada se
+// pide confirmación, porque cambia el almacenaje que se factura y se rehace la Excel de control.
+const hoyLocal = () => new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+function cambiarFecha(campo, cerrada, que, url, pintar, anterior) {
+  const f = $(campo).value;
+  if (!f || f === anterior) { $(campo).value = anterior; return; }
+  const guardar = async () => { const r = await conCarga("Guardando la fecha…", () => post(url, { fecha: f })); if (r) pintar(r); else $(campo).value = anterior; };
+  if (!cerrada) return guardar();
+  confirmar(`La ${que} ya está cerrada. Cambiar la fecha al ${fechaEs(f)} cambia el almacenaje que se factura y rehace la Excel de control.`,
+    "Sí, cambiar la fecha", guardar);
+  $(campo).value = anterior;   // si confirma, se repinta con la nueva
+}
+$("se-fentrada").addEventListener("change", () => cambiarFecha("se-fentrada", stk.entrada.estado === "cerrada", "entrada",
+  `/api/stock/entradas/${encodeURIComponent(stk.entrada.id)}/fecha`, pintarEntrada, stk.entrada.fecha_entrada || ""));
+$("ss-fsalida").addEventListener("change", () => {
+  const s = stk.salida;
+  cambiarFecha("ss-fsalida", s.estado === "cargada", "salida", `/api/stock/salidas/${encodeURIComponent(s.id)}/fecha`, pintarSalida, s.fecha_salida || hoyLocal());
 });
 $("se-obs").addEventListener("change", () => post(`/api/stock/entradas/${encodeURIComponent(stk.entrada.id)}/observaciones`, { texto: $("se-obs").value }).catch((e) => showError(e.message)));
 $("se-revisar-btn").addEventListener("click", async () => {
@@ -444,6 +458,8 @@ function pintarSalida(s) {
   $("ss-barras").hidden = cargada;
   pintarListaSalida(s);
   $("ss-cierre").hidden = cargada;
+  $("ss-fsalida-campo").hidden = s.estado === "anulada";
+  $("ss-fsalida").value = s.fecha_salida || hoyLocal();
   $("ss-obs").value = s.observaciones || "";
   $("ss-revisar").hidden = !s.por_revisar;
   $("ss-revisar-avisos").replaceChildren(...avisosHtml(s.avisos || []));
@@ -540,7 +556,7 @@ $("ss-cerrar").addEventListener("click", () => cerrarSalida(false));
 async function cerrarSalida(confirmado) {
   clearError(); busy("Terminando la carga y expidiendo la Excel…");
   try {
-    const r = await post(`/api/stock/salidas/${encodeURIComponent(stk.salida.id)}/cerrar`, { confirmado, nota: $("ss-nota").value.trim(), observaciones: $("ss-obs").value.trim() });
+    const r = await post(`/api/stock/salidas/${encodeURIComponent(stk.salida.id)}/cerrar`, { confirmado, nota: $("ss-nota").value.trim(), observaciones: $("ss-obs").value.trim(), fecha: $("ss-fsalida").value });
     busy(null);
     pintarSalida(r.salida);
     $("ss-descargas").replaceChildren(

@@ -27,10 +27,9 @@ def movimientos(entradas: list[dict], salidas: list[dict], controles: list[dict]
     for s in salidas:
         if s["estado"] != R.SALIDA_CARGADA:
             continue
-        for p in s["palets"]:
-            if p.get("palet_id") and p.get("estado_alta") != "quitado" and (p["estado"] == "ok" or p.get("aceptado")):
-                res.append({"fecha": s["cargada"][:10], "tipo": "SALIDA", "cliente": s["cliente"]["codigo"], "ref": p["ref"], "lote": p["lote"],
-                            "sscc": p["sscc"], "palet_id": p["palet_id"], "kg": p["kg"], "documento": s["id"], "inventario": False})
+        for p in R.palets_salida(s):
+            res.append({"fecha": R.fecha_salida(s), "tipo": "SALIDA", "cliente": s["cliente"]["codigo"], "ref": p["ref"], "lote": p["lote"],
+                        "sscc": p["sscc"], "palet_id": p["palet_id"], "kg": p["kg"], "documento": s["id"], "inventario": False})
     por_id = {p["id"]: (e, p) for e in entradas for p in R.activos(e)}
     for c in controles or []:   # palets dados de baja en un control de inventario: dejan de contar para el estocaje
         if c.get("estado") != R.CONTROL_CERRADO:
@@ -79,3 +78,116 @@ def lineas_facturables(entradas: list[dict], salidas: list[dict], desde: str, ha
         res.append({"cliente": cli, "concepto": nombres[concepto][0], "clave": concepto, "cantidad": cantidad, "unidad": nombres[concepto][1],
                     "precio": precio, "importe": round(cantidad * precio, 2) if precio is not None else None})
     return res
+
+
+# ---- facturación mensual (hoja FACTURACIÓN del libro de control) --------------------------------------------------------
+# Se factura a fin de mes:
+#   · Manipulación: cada palet que entra (descarga) y cada palet que sale (carga), en el mes del movimiento.
+#   · Almacenaje: días naturales de cada palet dentro del mes. Desde el día de entrada (o el 1 si ya estaba) hasta fin de mes,
+#     o hasta su salida si sale ese mes. El día de entrada cuenta y el de salida no (así un palet que cruza de mes no se
+#     cobra dos veces el mismo día). Las entradas manuales de inventario y las bajas de un control no son manipulación.
+
+CONCEPTOS = {"entrada_palet": ("Manipulación entrada (descarga)", "palet"), "salida_palet": ("Manipulación salida (carga)", "palet"),
+             "estocaje_palet_dia": ("Almacenaje", "palet·día")}
+MESES = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"]
+
+
+def _mes(d: dt.date) -> str:
+    return f"{d.year}-{d.month:02d}"
+
+
+def _fin_mes(d: dt.date) -> dt.date:
+    sig = dt.date(d.year + (d.month == 12), d.month % 12 + 1, 1)
+    return sig - dt.timedelta(days=1)
+
+
+def nombre_mes(mes: str) -> str:
+    a, m = mes.split("-")
+    return f"{MESES[int(m) - 1].capitalize()} {a}"
+
+
+def facturacion_mensual(entradas: list[dict], salidas: list[dict], hoy: dt.date, controles: list[dict] | None = None,
+                        tarifas: dict[str, dict] | None = None) -> tuple[list[dict], list[dict]]:
+    """(resumen, detalle) de lo que hay que facturar cada mes, hasta hoy.
+    resumen: [{mes, cliente, concepto, clave, cantidad, unidad, precio, importe, provisional}] (una línea por mes, cliente y concepto).
+    detalle: [{mes, cliente, concepto, clave, documento, fecha, palet, ref, lote, desde, hasta, motivo, cantidad}]
+      (manipulación: una fila por documento con sus palets; almacenaje: una fila por palet y mes)."""
+    tarifas = tarifas or {}
+    mov = movimientos(entradas, salidas, controles)
+    detalle: list[dict] = []
+    manip: dict[tuple, dict] = {}
+    for m in mov:
+        if m["inventario"] or m["fecha"] > hoy.isoformat():
+            continue
+        clave = "entrada_palet" if m["tipo"] == "ENTRADA" else "salida_palet"
+        k = (m["fecha"][:7], m["cliente"], clave, m["documento"])
+        f = manip.setdefault(k, {"mes": k[0], "cliente": m["cliente"], "concepto": CONCEPTOS[clave][0], "clave": clave, "documento": m["documento"],
+                                 "fecha": m["fecha"], "palet": "", "ref": "", "lote": "", "desde": "", "hasta": "", "motivo": "", "cantidad": 0})
+        f["cantidad"] += 1
+        f["fecha"] = min(f["fecha"], m["fecha"])
+    detalle += manip.values()
+
+    sale = {m["palet_id"]: m for m in mov if m["tipo"] == "SALIDA"}
+    for m in (x for x in mov if x["tipo"] == "ENTRADA"):
+        entra = dt.date.fromisoformat(m["fecha"])
+        s = sale.get(m["palet_id"])
+        ultimo = dt.date.fromisoformat(s["fecha"]) - dt.timedelta(days=1) if s else hoy   # último día que cuenta
+        ultimo = min(ultimo, hoy)
+        d = entra.replace(day=1)
+        while d <= ultimo:
+            ini, fin = max(entra, d), min(_fin_mes(d), ultimo)
+            if fin >= ini:
+                sale_este_mes = bool(s) and fin == ultimo and _mes(dt.date.fromisoformat(s["fecha"])) == _mes(d)
+                if sale_este_mes:
+                    motivo = f"salida {s['documento']} el {dt.date.fromisoformat(s['fecha']):%d/%m/%Y}"
+                elif fin == _fin_mes(d):
+                    motivo = "en el almacén a fin de mes"
+                else:
+                    motivo = f"mes en curso: contado hasta hoy ({hoy:%d/%m/%Y})"
+                detalle.append({"mes": _mes(d), "cliente": m["cliente"], "concepto": CONCEPTOS["estocaje_palet_dia"][0], "clave": "estocaje_palet_dia",
+                                "documento": m["documento"], "fecha": m["fecha"], "palet": m["palet_id"], "ref": m["ref"], "lote": m["lote"],
+                                "desde": ini.isoformat(), "hasta": fin.isoformat(), "motivo": motivo, "cantidad": (fin - ini).days + 1,
+                                # documento al que se carga este almacenaje: la salida si el palet sale ese mes; si no, su entrada
+                                "factura_en": s["documento"] if sale_este_mes else m["documento"]})
+            d = _fin_mes(d) + dt.timedelta(days=1)
+
+    orden = list(CONCEPTOS)
+    detalle.sort(key=lambda f: (f["mes"], f["cliente"], orden.index(f["clave"]), f["fecha"], f["documento"], f["palet"]))
+    en_curso = _mes(hoy)
+    resumen: dict[tuple, dict] = {}
+    for f in detalle:
+        r = resumen.setdefault((f["mes"], f["cliente"], f["clave"]), {"mes": f["mes"], "cliente": f["cliente"], "concepto": f["concepto"], "clave": f["clave"],
+                               "cantidad": 0, "unidad": CONCEPTOS[f["clave"]][1], "provisional": f["mes"] == en_curso and hoy != _fin_mes(hoy)})
+        r["cantidad"] += f["cantidad"]
+    res = []
+    for r in resumen.values():
+        precio = (tarifas.get(r["cliente"]) or {}).get(r["clave"])
+        res.append(dict(r, precio=precio, importe=round(r["cantidad"] * precio, 2) if precio is not None else None))
+    return res, detalle
+
+
+def por_documento(entradas: list[dict], salidas: list[dict], hoy: dt.date, controles: list[dict] | None = None) -> list[dict]:
+    """Lo que factura cada albarán de entrada o de salida en cada mes (sin palets sueltos):
+      · Salida: palets cargados (movimiento) y el almacenaje de esos palets en el mes, hasta el día antes de salir
+        (desde el día 1, o desde su entrada si entraron ese mes).
+      · Entrada: palets descargados (movimiento, en su mes) y el almacenaje de sus palets que siguen en la nave a fin de mes
+        (o hasta hoy en el mes en curso). Una entrada de meses anteriores con palets en la nave sale cada mes solo con almacenaje.
+    [{mes, cliente, documento, tipo, referencia, fecha, movimientos, palets_estocaje, dias, provisional}]"""
+    _, detalle = facturacion_mensual(entradas, salidas, hoy, controles)
+    info = {e["id"]: ("Inventario" if e.get("tipo") == "inventario" else "Entrada", e["albaran"].get("numero") or "", R.fecha_entrada(e)) for e in entradas}
+    info |= {x["id"]: ("Salida", x.get("referencia") or "", R.fecha_salida(x)) for x in salidas}
+    info |= {c["id"]: ("Control inventario", "", (c.get("cerrado") or c.get("creada") or "")[:10]) for c in controles or []}
+    filas: dict[tuple[str, str], dict] = {}
+
+    def fila(mes, cliente, doc):
+        tipo, ref, fecha = info.get(doc, ("", "", ""))
+        return filas.setdefault((mes, doc), {"mes": mes, "cliente": cliente, "documento": doc, "tipo": tipo, "referencia": ref, "fecha": fecha,
+                                             "movimientos": 0, "palets_estocaje": 0, "dias": 0, "provisional": mes == _mes(hoy) and hoy != _fin_mes(hoy)})
+    for f in detalle:
+        if f["clave"] == "estocaje_palet_dia":
+            r = fila(f["mes"], f["cliente"], f["factura_en"])
+            r["palets_estocaje"] += 1
+            r["dias"] += f["cantidad"]
+        else:
+            fila(f["mes"], f["cliente"], f["documento"])["movimientos"] += f["cantidad"]
+    return sorted(filas.values(), key=lambda r: (r["mes"], r["cliente"], r["fecha"], r["documento"]))

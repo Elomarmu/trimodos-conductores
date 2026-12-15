@@ -35,8 +35,18 @@ Se guarda solo en SharePoint (`correo:false`) porque contiene el stock de todos 
 3. En la app: **Stock Burriana → Clientes**, dar de alta los clientes (nombre y alias) antes de la primera entrada.
 4. Probar con una entrada y una salida; comprobar carpeta en SharePoint y correo.
 
-## Facturación futura
-Cada palet verificado/cargado es un movimiento. `stock_facturacion.lineas_facturables` ya calcula manipulación de entrada/salida y estocaje (palets·día) con tarifas por cliente. Los clientes tienen `odoo_partner_id` previsto. Nada se envía a Odoo todavía.
+## Facturación (hoja FACTURACIÓN del libro de control, desde el 15/12/2026)
+Se factura a fin de mes. La hoja «FACTURACIÓN» de CONTROL ALMACEN BURRIANA.xlsx tiene un resumen por mes, cliente y concepto, y el detalle:
+- **Manipulación entrada (descarga)** y **manipulación salida (carga)**: palets de cada entrada/salida, en el mes del movimiento (una fila por documento). Las entradas manuales de inventario y las bajas de un control no son manipulación.
+- Debajo del resumen, **una fila por albarán de entrada o salida y mes** (sin palets sueltos): movimientos (palets), palets en almacenaje y días de almacenaje. La salida lleva el almacenaje de sus palets hasta que salen; la entrada, el de sus palets que siguen en la nave a fin de mes (una entrada antigua sale cada mes solo con almacenaje).
+- **Almacenaje** (palets·día) de cada palet en el mes: Cuenta desde el día de entrada (o el día 1 si ya estaba) hasta fin de mes, o hasta su salida si sale ese mes. **El día de entrada cuenta y el de salida no** (un palet que cruza de mes no se cobra dos veces; entrar y salir el mismo día = 0 días).
+- El mes en curso sale como «Provisional» (contado hasta hoy). Precio e importe solo si la ficha del cliente tiene `tarifas`; si no, en blanco.
+- Código: `stock_facturacion.facturacion_mensual`. Nada se envía a Odoo todavía.
+
+## Fechas de entrada y salida (editables)
+- **Día de entrada**: propuesto por el albarán; se cambia en la pantalla de la entrada, también ya cerrada (pide confirmación y rehace la Excel de control).
+- **Día de salida**: por defecto el día en que se da por cargada; campo «Día de salida del almacén» en la salida, antes y después de cargarla (cargada: con confirmación y Excel rehecha).
+- No se admite una salida anterior a la entrada de sus palets (ni al revés), ni fechas de más de una semana en el futuro.
 
 ## Supuestos a confirmar
 - Destinatarios: «primero Carmelo y después traficolevante» se interpreta como lista configurable por `STOCK_CORREO_PARA`.
@@ -52,7 +62,7 @@ Cada palet verificado/cargado es un movimiento. `stock_facturacion.lineas_factur
 - **Se controla solo el nº de palets y sus códigos individuales** (no los bultos/unidades). Cada etiqueta se casa por código: palet que no está en el albarán, repetido, de otra referencia o de otra «Entrada» → discrepancia. Al cerrar, se listan los códigos que faltan por etiquetar.
 - **Peso**: sale del albarán por palet (la etiqueta no lo trae); se compara el total con el del albarán (tolerancia 2 %).
 - **Lote = código de «Entrada»** (ECS26-xxxx) de la etiqueta.
-- **Fecha de entrada en almacén**: propuesta por el albarán, editable al cargar la entrada y hasta que se cierra (camión cargado un día y descargado al siguiente). Es la que cuenta para el estocaje y la antigüedad (FIFO).
+- **Fecha de entrada en almacén**: propuesta por el albarán, editable al cargar la entrada y también después de cerrarla. Es la que cuenta para el estocaje y la antigüedad (FIFO).
 - **Incidencias**: campo de observaciones en la descarga y en la carga; si se rellena, el correo sale con «⚠» y un bloque rojo de incidencias, y aparece en las Excel.
 - **Catálogo de referencias** por cliente (pantalla Clientes → tocar el cliente): avisa si llega una referencia que no está.
 - **Salidas**: la petición puede venir con Excel de palets; la app comprueba que están en stock, que se cargan exactamente esos códigos y lista los que faltan por cargar.
