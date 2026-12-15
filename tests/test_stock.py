@@ -928,3 +928,21 @@ def test_fechas_editables_en_la_app(cliente, enviados):
     r = cliente.post("/api/stock/entradas/E-2026-0001/fecha", json={"fecha": "2026-12-12"})
     assert r.status_code == 409 and r.json()["codigo"] == "fecha_incoherente"
     assert F.movimientos([store.leer("entrada", "E-2026-0001")], [s])[-1]["fecha"] == "2026-12-10"
+
+
+def test_facturacion_por_albaran():
+    e1 = entrada_cerrada("E-2026-0001", "2026-11-20", n=2)
+    e2 = entrada_cerrada("E-2026-0002", "2026-12-05", n=1, desde=5)
+    s1 = _salida_cargada("S-2026-0001", ["E-2026-0001-01"], "2026-12-11T09:00", fecha_salida="2026-12-10")
+    s2 = _salida_cargada("S-2026-0002", ["E-2026-0002-01"], "2026-12-08T09:00")
+    filas = {(r["mes"], r["documento"]): (r["movimientos"], r["palets_estocaje"], r["dias"]) for r in F.por_documento([e1, e2], [s1, s2], dt.date(2026, 12, 31))}
+    assert filas == {
+        ("2026-11", "E-2026-0001"): (2, 2, 22),   # descarga de 2 palets; los 2 en la nave a fin de noviembre (11 + 11 días)
+        ("2026-12", "E-2026-0001"): (0, 1, 31),   # en diciembre solo almacenaje del palet que sigue en la nave
+        ("2026-12", "S-2026-0001"): (1, 1, 9),    # sale el 10/12: almacenaje del 1 al 9
+        ("2026-12", "E-2026-0002"): (1, 0, 0),    # descarga; su palet salió en el mismo mes (se cobra en la salida)
+        ("2026-12", "S-2026-0002"): (1, 1, 3),    # del 5 al 7
+    }
+    resumen, _ = F.facturacion_mensual([e1, e2], [s1, s2], dt.date(2026, 12, 31))
+    assert sum(r["dias"] for (m, _), r in ((k, dict(zip(("mov", "pal", "dias"), v))) for k, v in filas.items()) if m == "2026-12") == \
+        next(x["cantidad"] for x in resumen if x["mes"] == "2026-12" and x["clave"] == "estocaje_palet_dia")

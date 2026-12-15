@@ -164,28 +164,29 @@ def libro_control(entradas: list[dict], salidas: list[dict], clientes: list[dict
 
 
 def _hoja_facturacion(wb: Workbook, entradas: list[dict], salidas: list[dict], clientes: list[dict], hoy: dt.date, controles: list[dict] | None):
+    """Resumen por mes y cliente, y debajo lo que factura cada albarán de entrada o salida (movimientos y días de almacenaje
+    de sus palets). Sin palets sueltos."""
     nombres = {c["codigo"]: c["nombre"] for c in clientes}
     tarifas = {c["codigo"]: c["tarifas"] for c in clientes if c.get("tarifas")}
-    resumen, detalle = F.facturacion_mensual(entradas, salidas, hoy, controles, tarifas)
+    resumen, _ = F.facturacion_mensual(entradas, salidas, hoy, controles, tarifas)
     ws = _hoja(wb, "FACTURACIÓN", "FACTURACIÓN MENSUAL · ALMACÉN DE BURRIANA",
-               "Manipulación: palets descargados y cargados en el mes. Almacenaje: días naturales de cada palet en el mes "
-               "(desde su entrada o el día 1 hasta fin de mes o hasta su salida; el día de entrada cuenta, el de salida no).", 10)
-    filas = [dict(r, mes_txt=F.nombre_mes(r["mes"]), cliente=nombres.get(r["cliente"], r["cliente"]),
-                  estado="Provisional (mes en curso)" if r["provisional"] else "Para facturar")
-             for r in sorted(resumen, key=lambda r: (r["mes"], r["cliente"], list(F.CONCEPTOS).index(r["clave"])), reverse=False)]
-    filas.sort(key=lambda r: r["mes"], reverse=True)   # el mes más reciente arriba
+               "Movimientos: palets descargados o cargados. Almacenaje: días naturales de los palets en el mes (cuenta el día de entrada, "
+               "no el de salida). Salida: almacenaje de sus palets hasta que salen. Entrada: el de sus palets que siguen en la nave a fin de mes.", 10)
+    estado = lambda prov: "Provisional (mes en curso)" if prov else "Para facturar"
+    filas = sorted((dict(r, mes_txt=F.nombre_mes(r["mes"]), cliente=nombres.get(r["cliente"], r["cliente"]), estado=estado(r["provisional"])) for r in resumen),
+                   key=lambda r: (-int(r["mes"].replace("-", "")), r["cliente"], list(F.CONCEPTOS).index(r["clave"])))
     ws.cell(4, 1, "RESUMEN POR MES Y CLIENTE").font = Font(bold=True, color=M.TEAL_OSCURO, size=12)
     fin = _tabla(ws, 5, [("mes_txt", "Mes", 16), ("cliente", "Cliente", 30), ("concepto", "Concepto", 32), ("cantidad", "Cantidad", 11), ("unidad", "Unidad", 11),
                          ("precio", "Precio", 10), ("importe", "Importe", 12), ("estado", "Estado", 26)], filas,
                  relleno=lambda f: X.AMARILLO if f["provisional"] else None, formatos={"precio": "#,##0.00 €", "importe": "#,##0.00 €"})
-    ws.cell(fin + 1, 1, "DETALLE").font = Font(bold=True, color=M.TEAL_OSCURO, size=12)
-    filas = [dict(f, mes_txt=F.nombre_mes(f["mes"]), cliente=nombres.get(f["cliente"], f["cliente"]), fecha_entrada=f["fecha"] if f["clave"] == "estocaje_palet_dia" else "",
-                  fecha_mov=f["fecha"] if f["clave"] != "estocaje_palet_dia" else "", fecha_desde=f["desde"], fecha_hasta=f["hasta"])
-             for f in sorted(detalle, key=lambda f: f["mes"], reverse=True)]
-    _tabla(ws, fin + 2, [("mes_txt", "Mes", 16), ("cliente", "Cliente", 30), ("concepto", "Concepto", 32), ("cantidad", "Cantidad", 11), ("documento", "Documento", 14),
-                         ("fecha_mov", "Fecha movimiento", 13), ("palet", "Palet", 17), ("ref", "Referencia", 16), ("lote", "Lote", 14), ("fecha_entrada", "Fecha entrada", 12),
-                         ("fecha_desde", "Desde", 11), ("fecha_hasta", "Hasta", 11), ("motivo", "Hasta cuándo se cuenta", 40)], filas,
-           relleno=lambda f: X.VERDE if f["clave"] == "entrada_palet" else (X.ROJO if f["clave"] == "salida_palet" else None))
+    ws.cell(fin + 1, 1, "POR ALBARÁN DE ENTRADA O SALIDA").font = Font(bold=True, color=M.TEAL_OSCURO, size=12)
+    filas = sorted((dict(r, mes_txt=F.nombre_mes(r["mes"]), cliente=nombres.get(r["cliente"], r["cliente"]), estado=estado(r["provisional"]))
+                    for r in F.por_documento(entradas, salidas, hoy, controles)),
+                   key=lambda r: (-int(r["mes"].replace("-", "")), r["cliente"], r["fecha"], r["documento"]))
+    _tabla(ws, fin + 2, [("mes_txt", "Mes", 16), ("cliente", "Cliente", 30), ("tipo", "Tipo", 18), ("documento", "Documento", 14), ("referencia", "Albarán / pedido cliente", 22),
+                         ("fecha", "Fecha", 11), ("movimientos", "Movimientos (palets)", 13), ("palets_estocaje", "Palets en almacenaje", 13),
+                         ("dias", "Días de almacenaje (palet·día)", 16), ("estado", "Estado", 26)], filas,
+           relleno=lambda f: X.VERDE if f["tipo"] == "Entrada" else (X.ROJO if f["tipo"] == "Salida" else None))
     ws.freeze_panes = None
     _apaisada(ws)
 

@@ -38,7 +38,8 @@ Se guarda solo en SharePoint (`correo:false`) porque contiene el stock de todos 
 ## Facturación (hoja FACTURACIÓN del libro de control, desde el 15/12/2026)
 Se factura a fin de mes. La hoja «FACTURACIÓN» de CONTROL ALMACEN BURRIANA.xlsx tiene un resumen por mes, cliente y concepto, y el detalle:
 - **Manipulación entrada (descarga)** y **manipulación salida (carga)**: palets de cada entrada/salida, en el mes del movimiento (una fila por documento). Las entradas manuales de inventario y las bajas de un control no son manipulación.
-- **Almacenaje** (palets·día): una fila por palet y mes. Cuenta desde el día de entrada (o el día 1 si ya estaba) hasta fin de mes, o hasta su salida si sale ese mes. **El día de entrada cuenta y el de salida no** (un palet que cruza de mes no se cobra dos veces; entrar y salir el mismo día = 0 días).
+- Debajo del resumen, **una fila por albarán de entrada o salida y mes** (sin palets sueltos): movimientos (palets), palets en almacenaje y días de almacenaje. La salida lleva el almacenaje de sus palets hasta que salen; la entrada, el de sus palets que siguen en la nave a fin de mes (una entrada antigua sale cada mes solo con almacenaje).
+- **Almacenaje** (palets·día) de cada palet en el mes: Cuenta desde el día de entrada (o el día 1 si ya estaba) hasta fin de mes, o hasta su salida si sale ese mes. **El día de entrada cuenta y el de salida no** (un palet que cruza de mes no se cobra dos veces; entrar y salir el mismo día = 0 días).
 - El mes en curso sale como «Provisional» (contado hasta hoy). Precio e importe solo si la ficha del cliente tiene `tarifas`; si no, en blanco.
 - Código: `stock_facturacion.facturacion_mensual`. Nada se envía a Odoo todavía.
 

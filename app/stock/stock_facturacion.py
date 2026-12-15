@@ -137,7 +137,8 @@ def facturacion_mensual(entradas: list[dict], salidas: list[dict], hoy: dt.date,
         while d <= ultimo:
             ini, fin = max(entra, d), min(_fin_mes(d), ultimo)
             if fin >= ini:
-                if s and fin == ultimo and _mes(dt.date.fromisoformat(s["fecha"])) == _mes(d):
+                sale_este_mes = bool(s) and fin == ultimo and _mes(dt.date.fromisoformat(s["fecha"])) == _mes(d)
+                if sale_este_mes:
                     motivo = f"salida {s['documento']} el {dt.date.fromisoformat(s['fecha']):%d/%m/%Y}"
                 elif fin == _fin_mes(d):
                     motivo = "en el almacén a fin de mes"
@@ -145,7 +146,9 @@ def facturacion_mensual(entradas: list[dict], salidas: list[dict], hoy: dt.date,
                     motivo = f"mes en curso: contado hasta hoy ({hoy:%d/%m/%Y})"
                 detalle.append({"mes": _mes(d), "cliente": m["cliente"], "concepto": CONCEPTOS["estocaje_palet_dia"][0], "clave": "estocaje_palet_dia",
                                 "documento": m["documento"], "fecha": m["fecha"], "palet": m["palet_id"], "ref": m["ref"], "lote": m["lote"],
-                                "desde": ini.isoformat(), "hasta": fin.isoformat(), "motivo": motivo, "cantidad": (fin - ini).days + 1})
+                                "desde": ini.isoformat(), "hasta": fin.isoformat(), "motivo": motivo, "cantidad": (fin - ini).days + 1,
+                                # documento al que se carga este almacenaje: la salida si el palet sale ese mes; si no, su entrada
+                                "factura_en": s["documento"] if sale_este_mes else m["documento"]})
             d = _fin_mes(d) + dt.timedelta(days=1)
 
     orden = list(CONCEPTOS)
@@ -161,3 +164,30 @@ def facturacion_mensual(entradas: list[dict], salidas: list[dict], hoy: dt.date,
         precio = (tarifas.get(r["cliente"]) or {}).get(r["clave"])
         res.append(dict(r, precio=precio, importe=round(r["cantidad"] * precio, 2) if precio is not None else None))
     return res, detalle
+
+
+def por_documento(entradas: list[dict], salidas: list[dict], hoy: dt.date, controles: list[dict] | None = None) -> list[dict]:
+    """Lo que factura cada albarán de entrada o de salida en cada mes (sin palets sueltos):
+      · Salida: palets cargados (movimiento) y el almacenaje de esos palets en el mes, hasta el día antes de salir
+        (desde el día 1, o desde su entrada si entraron ese mes).
+      · Entrada: palets descargados (movimiento, en su mes) y el almacenaje de sus palets que siguen en la nave a fin de mes
+        (o hasta hoy en el mes en curso). Una entrada de meses anteriores con palets en la nave sale cada mes solo con almacenaje.
+    [{mes, cliente, documento, tipo, referencia, fecha, movimientos, palets_estocaje, dias, provisional}]"""
+    _, detalle = facturacion_mensual(entradas, salidas, hoy, controles)
+    info = {e["id"]: ("Inventario" if e.get("tipo") == "inventario" else "Entrada", e["albaran"].get("numero") or "", R.fecha_entrada(e)) for e in entradas}
+    info |= {x["id"]: ("Salida", x.get("referencia") or "", R.fecha_salida(x)) for x in salidas}
+    info |= {c["id"]: ("Control inventario", "", (c.get("cerrado") or c.get("creada") or "")[:10]) for c in controles or []}
+    filas: dict[tuple[str, str], dict] = {}
+
+    def fila(mes, cliente, doc):
+        tipo, ref, fecha = info.get(doc, ("", "", ""))
+        return filas.setdefault((mes, doc), {"mes": mes, "cliente": cliente, "documento": doc, "tipo": tipo, "referencia": ref, "fecha": fecha,
+                                             "movimientos": 0, "palets_estocaje": 0, "dias": 0, "provisional": mes == _mes(hoy) and hoy != _fin_mes(hoy)})
+    for f in detalle:
+        if f["clave"] == "estocaje_palet_dia":
+            r = fila(f["mes"], f["cliente"], f["factura_en"])
+            r["palets_estocaje"] += 1
+            r["dias"] += f["cantidad"]
+        else:
+            fila(f["mes"], f["cliente"], f["documento"])["movimientos"] += f["cantidad"]
+    return sorted(filas.values(), key=lambda r: (r["mes"], r["cliente"], r["fecha"], r["documento"]))
