@@ -680,6 +680,13 @@
       <div class="field"><label for="sc-contacto">Contacto del cliente (nombre)</label><input id="sc-contacto" type="text" autocomplete="off"></div>
       <div class="field"><label for="sc-correo">Correo del contacto (aparece en el aviso para reenviarlo)</label><input id="sc-correo" type="email" autocomplete="off"></div>
     </div>
+    <p class="hint"><b>Facturación en Odoo</b> (pedido del mes)</p>
+    <div class="field"><label for="sc-odoo">Nº del cliente en Odoo (id del contacto al que se factura)</label><input id="sc-odoo" type="text" inputmode="numeric" autocomplete="off"></div>
+    <div class="row2">
+      <div class="field"><label for="sc-t-entrada">Descarga (€/palet)</label><input id="sc-t-entrada" type="text" inputmode="decimal" autocomplete="off"></div>
+      <div class="field"><label for="sc-t-salida">Carga (€/palet)</label><input id="sc-t-salida" type="text" inputmode="decimal" autocomplete="off"></div>
+    </div>
+    <div class="field"><label for="sc-t-estocaje">Almacenaje (€ por palet y día)</label><input id="sc-t-estocaje" type="text" inputmode="decimal" autocomplete="off"></div>
     <button type="submit" class="btn primary" id="sc-guardar">Guardar el cliente</button>
   </form>
   <button class="btn ghost" data-go="stock">Volver</button>

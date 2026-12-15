@@ -163,11 +163,11 @@ def test_facturacion():
     s.update(estado="cargada", cargada="2026-11-15T12:00")
     mov = F.movimientos([e], [s])
     assert [(m["fecha"], m["tipo"]) for m in mov] == [("2026-11-10", "ENTRADA"), ("2026-11-10", "ENTRADA"), ("2026-11-15", "SALIDA")]
-    # palet 1: del 10 al 14 = 5 días; palet 2: del 10 al 30 = 21 días
-    assert F.estocaje([e], [s], "2026-11-01", "2026-11-30") == {"KERAKOLL": 26}
+    # palet 1: del 10 al 15 = 6 días (cuenta el de salida); palet 2: del 10 al 30 = 21 días
+    assert F.estocaje([e], [s], "2026-11-01", "2026-11-30") == {"KERAKOLL": 27}
     lineas = {l["clave"]: l for l in F.lineas_facturables([e], [s], "2026-11-01", "2026-11-30", {"KERAKOLL": {"entrada_palet": 2.5, "estocaje_palet_dia": 0.5}})}
     assert lineas["entrada_palet"]["cantidad"] == 2 and lineas["entrada_palet"]["importe"] == 5.0
-    assert lineas["salida_palet"]["importe"] is None and lineas["estocaje_palet_dia"]["importe"] == 13.0
+    assert lineas["salida_palet"]["importe"] is None and lineas["estocaje_palet_dia"]["importe"] == 13.5
 
 
 # ---- almacenamiento ---------------------------------------------------------------------------------------------------
@@ -888,11 +888,11 @@ def test_facturacion_mensual():
     assert r[("2026-12", "entrada_palet")] == 1 and r[("2026-12", "salida_palet")] == 2
     alm = {(f["mes"], f["palet"]): f["cantidad"] for f in detalle if f["clave"] == "estocaje_palet_dia"}
     assert alm[("2026-11", "E-2026-0001-01")] == 11           # del 20 al 30 de noviembre (fin de mes)
-    assert alm[("2026-12", "E-2026-0001-01")] == 9            # del 1 al 9 de diciembre: sale el 10 (fecha puesta a mano)
+    assert alm[("2026-12", "E-2026-0001-01")] == 10           # del 1 al 10 de diciembre: sale el 10 (fecha puesta a mano) y cuenta
     assert alm[("2026-11", "E-2026-0001-02")] == 11
     assert alm[("2026-12", "E-2026-0001-02")] == 31           # sigue en el almacén: el mes entero
-    assert alm[("2026-12", "E-2026-0002-01")] == 3            # entra y sale el mismo mes: del 5 al 7
-    assert r[("2026-12", "estocaje_palet_dia")] == 9 + 31 + 3 and r[("2026-11", "estocaje_palet_dia")] == 22
+    assert alm[("2026-12", "E-2026-0002-01")] == 4            # entra y sale el mismo mes: del 5 al 8
+    assert r[("2026-12", "estocaje_palet_dia")] == 10 + 31 + 4 and r[("2026-11", "estocaje_palet_dia")] == 22
     assert not any(x["provisional"] for x in resumen)          # a 31/12 diciembre ya está completo
 
 
@@ -939,9 +939,9 @@ def test_facturacion_por_albaran():
     assert filas == {
         ("2026-11", "E-2026-0001"): (2, 2, 22),   # descarga de 2 palets; los 2 en la nave a fin de noviembre (11 + 11 días)
         ("2026-12", "E-2026-0001"): (0, 1, 31),   # en diciembre solo almacenaje del palet que sigue en la nave
-        ("2026-12", "S-2026-0001"): (1, 1, 9),    # sale el 10/12: almacenaje del 1 al 9
+        ("2026-12", "S-2026-0001"): (1, 1, 10),   # sale el 10/12: almacenaje del 1 al 10
         ("2026-12", "E-2026-0002"): (1, 0, 0),    # descarga; su palet salió en el mismo mes (se cobra en la salida)
-        ("2026-12", "S-2026-0002"): (1, 1, 3),    # del 5 al 7
+        ("2026-12", "S-2026-0002"): (1, 1, 4),    # del 5 al 8
     }
     resumen, _ = F.facturacion_mensual([e1, e2], [s1, s2], dt.date(2026, 12, 31))
     assert sum(r["dias"] for (m, _), r in ((k, dict(zip(("mov", "pal", "dias"), v))) for k, v in filas.items()) if m == "2026-12") == \
@@ -971,3 +971,112 @@ def test_marcar_facturado(cliente, enviados):
     # desmarcar
     r = cliente.post("/api/stock/facturacion/marcar", json={"claves": ["2026-11|E-2026-0001"], "facturado": False})
     assert not next(f for f in r.json()["filas"] if f["clave"] == "2026-11|E-2026-0001")["facturado"]
+
+
+def test_almacenaje_cuenta_entrada_y_salida():
+    e = entrada_cerrada("E-2026-0001", "2026-12-03", n=2)
+    mismo_dia = _salida_cargada("S-2026-0001", ["E-2026-0001-01"], "2026-12-03T17:00")     # entra y sale el mismo día
+    otro_mes = _salida_cargada("S-2026-0002", ["E-2026-0001-02"], "2027-01-01T09:00")      # sale el 1 de enero
+    filas = {(r["mes"], r["documento"]): r["dias"] for r in F.por_documento([e], [mismo_dia, otro_mes], dt.date(2027, 1, 31))}
+    assert filas[("2026-12", "S-2026-0001")] == 1           # mismo día: 1 día
+    assert filas[("2026-12", "E-2026-0001")] == 29          # el otro palet: del 3 al 31 de diciembre
+    assert filas[("2027-01", "S-2026-0002")] == 1           # y el 1 de enero, día de salida (sin repetir el 31)
+# ---- pedido del mes en Odoo (15/12/2026) -------------------------------------------------------------------------------
+
+from app.stock import stock_odoo as SO
+
+
+class OdooPedidos:
+    """Odoo de mentira: pedidos y líneas en memoria."""
+    def __init__(self):
+        self.pedidos, self.lineas, self.sig = {}, {}, 100
+
+    def __call__(self, modelo, metodo, args, **kw):
+        if modelo == "sale.order" and metodo == "create":
+            self.sig += 1
+            self.pedidos[self.sig] = dict(args[0], id=self.sig, name=f"S{self.sig}", state="draft")
+            return self.sig
+        if modelo == "sale.order" and metodo == "search_read":
+            dom = args[0]
+            if dom[0][0] == "id":
+                p = self.pedidos.get(dom[0][2])
+                return [dict(p, amount_untaxed=round(sum(l["product_uom_qty"] * l["price_unit"] for l in self.lineas.values() if l["order_id"] == p["id"]), 2))] if p else []
+            salvo = next(c[2] for c in dom if c[0] == "id")
+            return [p for p in self.pedidos.values() if p["id"] != salvo and p["state"] == "draft"]
+        if modelo == "sale.order" and metodo == "write":
+            pid = args[0][0]
+            for c in args[1]["order_line"]:
+                if c[0] == 0:
+                    self.sig += 1
+                    self.lineas[self.sig] = dict(c[2], id=self.sig, order_id=pid)
+                elif c[0] == 1:
+                    self.lineas[c[1]].update(c[2])
+                elif c[0] == 2:
+                    del self.lineas[c[1]]
+            return True
+        if modelo == "sale.order.line" and metodo == "search_read":
+            return sorted(({"id": l["id"]} for l in self.lineas.values() if l["order_id"] == args[0][0][2]), key=lambda x: x["id"])
+        raise AssertionError((modelo, metodo))
+
+
+RAMI = {"codigo": "RAMINATRANS", "nombre": "Raminatrans Castellón, S.L."}
+
+
+def _caso_diciembre():
+    e1 = entrada_cerrada("E-2026-0001", "2026-11-20", n=2)
+    e2 = entrada_cerrada("E-2026-0002", "2026-12-05", n=1, desde=5)
+    for e, num in ((e1, "SRCS26-04809"), (e2, "SRCS26-05038")):   # etiquetas de ejemplo de Kerakoll; la entrada pasa a Raminatrans
+        e["cliente"], e["albaran"]["numero"] = RAMI, num
+    s1 = _salida_cargada("S-2026-0001", ["E-2026-0001-01"], "2026-12-10T09:00", cliente=RAMI)
+    s1["referencia"] = "PED-77"
+    return [e1, e2], [s1]
+
+
+def test_lineas_del_pedido_del_mes():
+    entradas, salidas = _caso_diciembre()
+    _, tarifas = SO.datos_cliente(RAMI)
+    lineas = SO.lineas_mes(entradas, salidas, "RAMINATRANS", "2026-12", dt.date(2026, 12, 31), tarifas)
+    assert [(l["name"], l["product_uom_qty"], l["price_unit"]) for l in lineas] == [
+        ("ESTOCAJE ALBARAN SRCS26-04809 01/12-31/12 2P", 10 + 31, 0.2),   # entrada de noviembre: un palet sale el 10 (incluido), el otro sigue
+        ("DESCARGA ALBARAN SRCS26-05038", 1, 2.0),
+        ("ESTOCAJE ALBARAN SRCS26-05038 05/12-31/12 1P", 27, 0.2),
+        ("CARGA ALBARAN PED-77", 1, 2.0),
+    ]
+    assert all(l["product_id"] == (SO.PRODUCTO_ESTOCAJE if l["name"].startswith("ESTOCAJE") else SO.PRODUCTO_MANIPULACION) for l in lineas)
+
+
+def test_enviar_mes_crea_y_actualiza_el_pedido():
+    entradas, salidas = _caso_diciembre()
+    odoo, hoy = OdooPedidos(), dt.date(2026, 12, 31)
+    lineas = SO.lineas_mes(entradas, salidas, "RAMINATRANS", "2026-12", hoy, SO.datos_cliente(RAMI)[1])
+    g, avisos = SO.enviar_mes(odoo, {}, RAMI, "2026-12", lineas)
+    p = odoo.pedidos[g["pedido_id"]]
+    assert p["partner_id"] == 9256 and p["type_id"] == 42 and p["client_order_ref"] == "ALMACEN BURRIANA DICIEMBRE 2026" and p["company_id"] == 1
+    assert len(odoo.lineas) == 4 and g["importe"] == round(41 * 0.2 + 2 + 27 * 0.2 + 2, 2)
+    assert all(l["analytic_distribution"] == {"95671": 100} for l in odoo.lineas.values())
+    assert odoo.lineas[g["lineas"]["D|E-2026-0002"]]["pickup_date"] == "2026-12-04 23:00:00"   # 5/12 a las 00:00 de Madrid
+    # una línea a mano en el pedido no se toca; al cambiar la fecha de salida y reenviar se actualizan las de la app
+    odoo.lineas[999] = {"id": 999, "order_id": g["pedido_id"], "name": "PORTES", "product_uom_qty": 1, "price_unit": 50}
+    salidas[0]["fecha_salida"] = "2026-12-12"
+    lineas = SO.lineas_mes(entradas, salidas, "RAMINATRANS", "2026-12", hoy, SO.datos_cliente(RAMI)[1])
+    g2, _ = SO.enviar_mes(odoo, g, RAMI, "2026-12", lineas)
+    assert g2["pedido_id"] == g["pedido_id"] and len(odoo.lineas) == 5 and 999 in odoo.lineas
+    assert odoo.lineas[g2["lineas"]["E|E-2026-0001"]]["product_uom_qty"] == 12 + 31
+    # pedido ya confirmado: no se toca
+    odoo.pedidos[g["pedido_id"]]["state"] = "sale"
+    with pytest.raises(SO.ErrorOdoo, match="ya está confirmado"):
+        SO.enviar_mes(odoo, g2, RAMI, "2026-12", lineas)
+
+
+def test_enviar_mes_sin_tarifa_ni_cliente_odoo():
+    with pytest.raises(SO.ErrorOdoo, match="cliente de Odoo"):
+        SO.enviar_mes(OdooPedidos(), {}, ALIPLAST, "2026-12", [{"clave": "x", "name": "DESCARGA X", "price_unit": None}])
+
+
+def test_aviso_de_otro_pedido_en_borrador():
+    entradas, salidas = _caso_diciembre()
+    odoo = OdooPedidos()
+    odoo.pedidos[50] = {"id": 50, "name": "S26127888", "client_order_ref": "BECRISA", "state": "draft"}   # el hecho a mano
+    lineas = SO.lineas_mes(entradas, salidas, "RAMINATRANS", "2026-12", dt.date(2026, 12, 31), SO.datos_cliente(RAMI)[1])
+    g, avisos = SO.enviar_mes(odoo, {}, RAMI, "2026-12", lineas)
+    assert avisos == ["Hay otro pedido de almacén en borrador, S26127888 «BECRISA»: revisa que no se facture dos veces."]

@@ -44,7 +44,7 @@ def movimientos(entradas: list[dict], salidas: list[dict], controles: list[dict]
 
 def estocaje(entradas: list[dict], salidas: list[dict], desde: str, hasta: str, controles: list[dict] | None = None) -> dict[str, int]:
     """Palets-día por cliente entre dos fechas (ambas incluidas). Un palet cuenta desde el día de su entrada hasta el
-    día anterior al de su salida (el día de entrada cuenta, el de salida no)."""
+    día de su salida, ambos incluidos (entrar y salir el mismo día = 1 día)."""
     mov = movimientos(entradas, salidas, controles)
     entra = {m["palet_id"]: m for m in mov if m["tipo"] == "ENTRADA"}
     sale = {m["palet_id"]: m for m in mov if m["tipo"] == "SALIDA"}
@@ -53,7 +53,7 @@ def estocaje(entradas: list[dict], salidas: list[dict], desde: str, hasta: str, 
     for pid, m in entra.items():
         a = max(ini, dt.date.fromisoformat(m["fecha"]))
         s = sale.get(pid)
-        b = min(fin, dt.date.fromisoformat(s["fecha"]) - dt.timedelta(days=1)) if s else fin
+        b = min(fin, dt.date.fromisoformat(s["fecha"])) if s else fin
         if b >= a:
             res[m["cliente"]] = res.get(m["cliente"], 0) + (b - a).days + 1
     return res
@@ -84,8 +84,9 @@ def lineas_facturables(entradas: list[dict], salidas: list[dict], desde: str, ha
 # Se factura a fin de mes:
 #   · Manipulación: cada palet que entra (descarga) y cada palet que sale (carga), en el mes del movimiento.
 #   · Almacenaje: días naturales de cada palet dentro del mes. Desde el día de entrada (o el 1 si ya estaba) hasta fin de mes,
-#     o hasta su salida si sale ese mes. El día de entrada cuenta y el de salida no (así un palet que cruza de mes no se
-#     cobra dos veces el mismo día). Las entradas manuales de inventario y las bajas de un control no son manipulación.
+#     o hasta su salida si sale ese mes. Cuentan el día de entrada y el de salida (entrar y salir el mismo día = 1 día); un
+#     palet que cruza de mes no se cobra dos veces el mismo día porque cada mes cuenta solo sus días. Decisión 15/12/2026.
+#     Las entradas manuales de inventario y las bajas de un control no son manipulación.
 
 CONCEPTOS = {"entrada_palet": ("Manipulación entrada (descarga)", "palet"), "salida_palet": ("Manipulación salida (carga)", "palet"),
              "estocaje_palet_dia": ("Almacenaje", "palet·día")}
@@ -131,7 +132,7 @@ def facturacion_mensual(entradas: list[dict], salidas: list[dict], hoy: dt.date,
     for m in (x for x in mov if x["tipo"] == "ENTRADA"):
         entra = dt.date.fromisoformat(m["fecha"])
         s = sale.get(m["palet_id"])
-        ultimo = dt.date.fromisoformat(s["fecha"]) - dt.timedelta(days=1) if s else hoy   # último día que cuenta
+        ultimo = dt.date.fromisoformat(s["fecha"]) if s else hoy   # último día que cuenta (el de salida también)
         ultimo = min(ultimo, hoy)
         d = entra.replace(day=1)
         while d <= ultimo:
@@ -168,7 +169,7 @@ def facturacion_mensual(entradas: list[dict], salidas: list[dict], hoy: dt.date,
 
 def por_documento(entradas: list[dict], salidas: list[dict], hoy: dt.date, controles: list[dict] | None = None) -> list[dict]:
     """Lo que factura cada albarán de entrada o de salida en cada mes (sin palets sueltos):
-      · Salida: palets cargados (movimiento) y el almacenaje de esos palets en el mes, hasta el día antes de salir
+      · Salida: palets cargados (movimiento) y el almacenaje de esos palets en el mes, hasta el día de salida incluido
         (desde el día 1, o desde su entrada si entraron ese mes).
       · Entrada: palets descargados (movimiento, en su mes) y el almacenaje de sus palets que siguen en la nave a fin de mes
         (o hasta hoy en el mes en curso). Una entrada de meses anteriores con palets en la nave sale cada mes solo con almacenaje.

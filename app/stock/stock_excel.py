@@ -16,6 +16,7 @@ from openpyxl.utils import get_column_letter
 from ..pr import marca as M
 from ..pr import pr_excel as X
 from . import stock_facturacion as F
+from . import stock_odoo as SO
 from . import stock_reglas as R
 
 LIBRO = "CONTROL ALMACEN BURRIANA.xlsx"
@@ -168,13 +169,13 @@ def _hoja_facturacion(wb: Workbook, entradas: list[dict], salidas: list[dict], c
     """Resumen por mes y cliente, y debajo lo que factura cada albarán de entrada o salida (movimientos y días de almacenaje
     de sus palets). Sin palets sueltos."""
     nombres = {c["codigo"]: c["nombre"] for c in clientes}
-    tarifas = {c["codigo"]: c["tarifas"] for c in clientes if c.get("tarifas")}
+    tarifas = {c["codigo"]: t for c in clientes if (t := SO.datos_cliente(c)[1])}
     resumen, _ = F.facturacion_mensual(entradas, salidas, hoy, controles, tarifas)
     por_doc = F.con_facturado(F.por_documento(entradas, salidas, hoy, controles), facturado or {})
     hecho = F.estado_resumen(por_doc)
     ws = _hoja(wb, "FACTURACIÓN", "FACTURACIÓN MENSUAL · ALMACÉN DE BURRIANA",
-               "Se marca «facturado» en la app (Oficina Burriana › Facturación), no aquí. Movimientos: palets descargados o cargados. Almacenaje: días naturales de los palets en el mes (cuenta el día de entrada, "
-               "no el de salida). Salida: almacenaje de sus palets hasta que salen. Entrada: el de sus palets que siguen en la nave a fin de mes.", 10)
+               "Se marca «facturado» en la app (Oficina Burriana › Facturación), no aquí. Movimientos: palets descargados o cargados. Almacenaje: días naturales de los palets en el mes (cuentan el día de entrada y el de "
+               "salida; entrar y salir el mismo día = 1 día). Salida: almacenaje de sus palets hasta que salen. Entrada: el de sus palets que siguen en la nave a fin de mes.", 10)
     estado = lambda prov: "Provisional (mes en curso)" if prov else "Para facturar"
     filas = sorted((dict(r, mes_txt=F.nombre_mes(r["mes"]), cliente=nombres.get(r["cliente"], r["cliente"]), estado=estado(r["provisional"]),
                          facturado=hecho.get((r["mes"], r["cliente"]), "No")) for r in resumen),

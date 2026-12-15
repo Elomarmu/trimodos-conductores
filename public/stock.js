@@ -58,6 +58,8 @@ function editarCliente(c) {
   const av = c.aviso_llegada || {};
   $("sc-aviso").checked = !!av.activo; $("sc-contacto").value = av.contacto || ""; $("sc-correo").value = av.correo || "";
   avisoCampos();
+  const t = c.tarifas_efectivas || {}, num = (v) => (v === undefined || v === null ? "" : String(v).replace(".", ","));
+  $("sc-odoo").value = c.odoo_efectivo || ""; $("sc-t-entrada").value = num(t.entrada_palet); $("sc-t-salida").value = num(t.salida_palet); $("sc-t-estocaje").value = num(t.estocaje_palet_dia);
   $("sc-guardar").textContent = "Guardar los cambios de " + c.nombre;
   $("sc-nombre").scrollIntoView({ behavior: "smooth" });
 }
@@ -70,10 +72,16 @@ $("sc-form").addEventListener("submit", async (ev) => {
     return { ref: ref.trim(), descripcion: (desc || "").trim(), alias: (eq || "").split("/").map((x) => x.trim()).filter(Boolean) };
   });
   const aviso = { activo: $("sc-aviso").checked, contacto: $("sc-contacto").value.trim(), correo: $("sc-correo").value.trim() };
+  const dec = (id) => { const v = $(id).value.trim().replace(",", "."); return v === "" ? null : Number(v); };
+  const tarifas = { entrada_palet: dec("sc-t-entrada"), salida_palet: dec("sc-t-salida"), estocaje_palet_dia: dec("sc-t-estocaje") };
+  if (Object.values(tarifas).some((v) => v !== null && (isNaN(v) || v < 0))) return showError("Revisa las tarifas: tienen que ser números (p. ej. 0,20).");
+  const odooId = $("sc-odoo").value.trim();
+  if (odooId && !/^\d+$/.test(odooId)) return showError("El nº del cliente en Odoo es un número.");
   const r = await conCarga("Guardando…", () => post("/api/stock/clientes", { codigo: stk.cliEdit || "", nombre, referencias, salida_por_palet: $("sc-porpalet").checked, aviso_llegada: aviso,
+    odoo_partner_id: odooId ? Number(odooId) : 0, tarifas: Object.fromEntries(Object.entries(tarifas).filter(([, v]) => v !== null)),
     alias: $("sc-alias").value.split(",").map((s) => s.trim()).filter(Boolean) }));
   if (r) {
-    for (const i of ["sc-nombre", "sc-alias", "sc-refs", "sc-contacto", "sc-correo"]) $(i).value = "";
+    for (const i of ["sc-nombre", "sc-alias", "sc-refs", "sc-contacto", "sc-correo", "sc-odoo", "sc-t-entrada", "sc-t-salida", "sc-t-estocaje"]) $(i).value = "";
     $("sc-porpalet").checked = false; $("sc-aviso").checked = false; avisoCampos();
     $("sc-guardar").textContent = "Guardar el cliente"; cargarClientes();
   }
@@ -773,13 +781,13 @@ $("sin2-guardar").addEventListener("click", async () => {
 
 
 // ---------- facturación: marcar qué albaranes (por mes) están facturados ----------
-const sf = { filas: [], mes: "" };
+const sf = { filas: [], mes: "", pedidos: {}, resultado: null };
 async function cargarFacturacion() {
   const r = await conCarga("Calculando la facturación…", () => api("/api/stock/facturacion/mensual"));
-  if (r) pintarFacturacion(r.filas);
+  if (r) pintarFacturacion(r.filas, r.pedidos);
 }
-function pintarFacturacion(filas) {
-  sf.filas = filas;
+function pintarFacturacion(filas, pedidos) {
+  sf.filas = filas; sf.pedidos = pedidos || sf.pedidos;
   const meses = [...new Set(filas.map((f) => f.mes))].sort().reverse();
   if (!meses.includes(sf.mes)) {   // por defecto, el último mes cerrado con algo pendiente; si no, el más reciente
     const pend = meses.find((m) => filas.some((f) => f.mes === m && !f.facturado && !f.provisional));
@@ -800,11 +808,14 @@ function pintarMesFacturacion() {
   const bloques = [];
   for (const [cli, lista] of Object.entries(porCliente)) {
     const pendientes = lista.filter((f) => !f.facturado);
-    bloques.push(h("h2", {}, cli), pendientes.length ? h("label", { class: "hint" }, h("input", { type: "checkbox", onchange: (ev) =>
+    const codigo = lista[0].cliente, ped = sf.pedidos[`${codigo}|${sf.mes}`];
+    bloques.push(h("h2", {}, cli),
+      ped ? h("p", { class: "hint" }, `Pedido en Odoo: ${ped.pedido} · ${Number(ped.importe || 0).toLocaleString("es-ES", { minimumFractionDigits: 2 })} € sin IVA · pasado el ${fechaEs((ped.enviado || "").slice(0, 10))}`) : null,
+      h("button", { class: "btn secondary", onclick: () => pasarAOdoo(codigo, cli) }, ped ? `Actualizar el pedido ${ped.pedido} en Odoo` : `Pasar a Odoo el pedido de ${lista[0].mes_txt}`), pendientes.length ? h("label", { class: "hint" }, h("input", { type: "checkbox", onchange: (ev) =>
       document.querySelectorAll(`input[data-cli="${CSS.escape(cli)}"]`).forEach((c) => { c.checked = ev.target.checked; }) }), " Seleccionar todas las pendientes de " + cli) : null);
     for (const f of lista) {
       const txt = `${f.tipo} ${f.documento}${f.referencia ? " · " + (f.tipo === "Salida" ? "pedido " : "albarán ") + f.referencia : ""} · ${fechaEs(f.fecha)}`;
-      const det = [f.movimientos ? `${f.movimientos} palet${f.movimientos === 1 ? "" : "s"} ${f.tipo === "Salida" ? "cargados" : "descargados"}` : null,
+      const det = [f.movimientos ? `${f.movimientos} palet${f.movimientos === 1 ? "" : "s"} ${f.tipo === "Salida" ? "cargado" : "descargado"}${f.movimientos === 1 ? "" : "s"}` : null,
         f.dias ? `${f.dias} días de almacenaje (${f.palets_estocaje} palet${f.palets_estocaje === 1 ? "" : "s"})` : null].filter(Boolean).join(" · ") || "sin importe";
       bloques.push(h("div", { class: "fila" },
         h("span", {}, f.facturado ? "✅ " : "", h("b", {}, txt), h("br"), h("span", { class: "hint" }, det),
@@ -813,6 +824,7 @@ function pintarMesFacturacion() {
           : h("input", { type: "checkbox", "data-clave": f.clave, "data-cli": cli, "aria-label": "Facturada " + f.documento })));
     }
   }
+  if (sf.resultado && sf.resultado.mes === sf.mes) bloques.unshift(sf.resultado.html);
   const visibles = bloques.filter(Boolean);
   $("sf-lista").replaceChildren(...(visibles.length ? visibles : [h("p", { class: "hint" }, "No hay nada que facturar.")]));
 }
@@ -821,11 +833,25 @@ $("sf-marcar").addEventListener("click", async () => {
   const claves = [...document.querySelectorAll("#sf-lista input[data-clave]:checked")].map((c) => c.dataset.clave);
   if (!claves.length) return showError("Marca primero las líneas que ya están facturadas.");
   const r = await conCarga("Guardando…", () => post("/api/stock/facturacion/marcar", { claves, facturado: true, referencia: $("sf-ref").value.trim() }));
-  if (r) { $("sf-ref").value = ""; pintarFacturacion(r.filas); }
+  if (r) { $("sf-ref").value = ""; pintarFacturacion(r.filas, r.pedidos); }
 });
 function desmarcarFacturado(f) {
   confirmar(`${f.tipo} ${f.documento} (${f.mes_txt}) volverá a quedar pendiente de facturar.`, "Sí, desmarcar", async () => {
     const r = await conCarga("Guardando…", () => post("/api/stock/facturacion/marcar", { claves: [f.clave], facturado: false }));
-    if (r) pintarFacturacion(r.filas);
+    if (r) pintarFacturacion(r.filas, r.pedidos);
+  });
+}
+function pasarAOdoo(codigo, nombre) {
+  const ped = sf.pedidos[`${codigo}|${sf.mes}`];
+  const mesTxt = (sf.filas.find((f) => f.mes === sf.mes) || {}).mes_txt || sf.mes;
+  confirmar((ped ? `Se actualizará el pedido ${ped.pedido} de ${nombre} (${mesTxt}) con las líneas de la app. Las líneas puestas a mano no se tocan.`
+    : `Se creará en Odoo el pedido de ${nombre} de ${mesTxt}, en borrador, con una línea de descarga, carga y almacenaje por albarán.`)
+    + " Sus albaranes quedarán marcados como facturados con ese pedido.", "Sí, pasarlo a Odoo", async () => {
+    const r = await conCarga("Pasando a Odoo…", () => post("/api/stock/facturacion/odoo", { cliente: codigo, mes: sf.mes }));
+    if (!r) return;
+    sf.resultado = { mes: sf.mes, html: h("div", { class: "banner info", style: "white-space:pre-line" },
+      `Pedido ${r.pedido} en Odoo: ${r.lineas} líneas, ${Number(r.importe).toLocaleString("es-ES", { minimumFractionDigits: 2 })} € sin IVA. Está en borrador: revísalo, confírmalo y factúralo en Odoo.`
+      + (r.avisos.length ? "\n⚠ " + r.avisos.join("\n⚠ ") : "")) };
+    pintarFacturacion(r.filas, r.pedidos);
   });
 }
