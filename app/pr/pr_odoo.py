@@ -261,13 +261,17 @@ def ref_de_app(ref: str | None) -> bool:
 
 
 def comprobar_de_app(odoo, bulto: dict) -> None:
-    """Con PR_PEDIDO_SUFIJO activo, rechaza las cargas cuyo pedido no es de la app (p. ej. el pedido manual)."""
+    """Con PR_PEDIDO_SUFIJO activo, rechaza las cargas que no son de la app (p. ej. las del pedido manual). Vale la carga que
+    registró la app, esté en el pedido que esté (al facturar cambian la referencia o la pasan al mes siguiente)."""
     if not R.sufijo_pedido():
         return
     lineas = bulto.get("sale_line_ids")
-    if lineas is None:   # solo se conoce el id del bulto
-        ps = odoo("tms.package", "search_read", [[["id", "=", bulto.get("id")]]], fields=["sale_line_ids"])
-        lineas = ps[0].get("sale_line_ids") if ps else []
+    if lineas is None or "unload_note" not in bulto:   # solo se conoce el id del bulto
+        ps = odoo("tms.package", "search_read", [[["id", "=", bulto.get("id")]]], fields=["sale_line_ids", "unload_note"])
+        bulto = ps[0] if ps else {}
+        lineas = bulto.get("sale_line_ids") or []
+    if R.es_carga_de_app(bulto.get("unload_note")):
+        return
     ordenes = {(l.get("order_id") or [None])[0] for l in odoo("sale.order.line", "search_read", [[["id", "in", lineas]]],
                                                               fields=["order_id"])} if lineas else set()
     ordenes.discard(None)
@@ -353,18 +357,35 @@ def pedidos_pr(odoo, desde: str) -> list[dict]:
                                                ["state", "!=", "cancel"]]], fields=["name"], order="id")
 
 
+def bultos_de_app(odoo) -> list[int]:
+    """Bultos registrados con la app, por lo que ella misma escribe en sus observaciones (no por el pedido en que estén)."""
+    ps = odoo("tms.package", "search_read", [[["partner_id", "=", R.CLIENTE_ID], ["unload_note", "ilike", R.MARCA_OBS],
+                                              ["unload_note", "ilike", "Albarán salida:"]]], fields=["unload_note"])
+    return [p["id"] for p in ps if R.es_carga_de_app(p.get("unload_note"))]
+
+
 def viajes(odoo, desde: str | None = None) -> list[dict]:
-    """Todos los viajes de PR (líneas con bulto de los pedidos «PR <MES>») desde esa fecha, del más antiguo al más nuevo.
+    """Todos los viajes de PR desde esa fecha, del más antiguo al más nuevo: las líneas con bulto de los pedidos «PR <MES>» y
+    las de cualquier otro pedido si el bulto lo registró la app. Así no se pierden cuando se factura el mes (cambian la
+    referencia del pedido) ni cuando una carga sin tren se pasa al pedido del mes siguiente (caso real 21/12/2026).
     estado: «En stock» si aún no tiene caja móvil; «Tren N» si ya va en un tren; «Tren anterior» si la oficina la sacó
     de stock porque se cargó en un tren anterior, fuera de la app."""
     desde = desde or desde_defecto()
     pedidos = {p["id"]: p["name"] for p in pedidos_pr(odoo, desde)}
-    if not pedidos:
+    de_app = bultos_de_app(odoo)
+    if not pedidos and not de_app:
         return []
-    ls = odoo("sale.order.line", "search_read", [[["order_id", "in", list(pedidos)], ["tms_package_ids", "!=", False],
-                                                  ["pickup_date", ">=", f"{desde} 00:00:00"]]],
+    ls = odoo("sale.order.line", "search_read", [[["tms_package_ids", "!=", False], ["state", "!=", "cancel"],
+                                                  ["pickup_date", ">=", f"{desde} 00:00:00"],
+                                                  "|", ["order_id", "in", list(pedidos)], ["tms_package_ids", "in", de_app]]],
               fields=["name", "order_id", "pickup_date", "tractor_id", "trailer_id", "vendor_id", "driver_id", "product_uom_qty",
                       "equipment_id", "task_id", "tms_package_ids", "shipping_origin_id", "create_date"], order="pickup_date, id")
+    # una carga por bulto: si está en dos pedidos (el facturado y el del mes siguiente), manda la línea más nueva
+    ultima = {}
+    for l in ls:
+        b = l["tms_package_ids"][0]
+        ultima[b] = max(ultima.get(b, 0), l["id"])
+    ls = [l for l in ls if ultima[l["tms_package_ids"][0]] == l["id"]]
     ps = odoo("tms.package", "search_read", [[["id", "in", [i for l in ls for i in l["tms_package_ids"]]]]],
               fields=["name", "carrier_tracking_ref", "shipping_weight", "number_of_packages", "unload_note"])
     por_id = {p["id"]: p for p in ps}
