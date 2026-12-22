@@ -382,6 +382,12 @@ def leer_observaciones(texto: str | None) -> dict:
     return res
 
 
+def es_carga_de_app(texto: str | None) -> bool:
+    """¿Este bulto lo registró la app? Lleva la marca [PR SAICA] y su albarán (registrar siempre lo pone). Solo la marca no
+    basta: la tendría un bulto hecho a mano al que se le hubiera completado algún dato desde la app."""
+    return any(l.strip() == MARCA_OBS for l in (texto or "").splitlines()) and bool(leer_observaciones(texto).get("albaran"))
+
+
 # ---- tren: composición (vagones y cajas móviles) -------------------------------------------------------------------
 
 # Tara de la caja móvil (kg) según el principio de su matrícula. Se completa con lo que se vaya viendo en la Excel.

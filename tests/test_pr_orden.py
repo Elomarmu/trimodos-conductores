@@ -344,7 +344,7 @@ class OdooSufijo:
     """Dos bultos: uno del pedido manual S26100555 y otro del pedido «PR NOVIEMBRE APP»."""
     LINEAS = {1: {"id": 1, "order_id": [100, "S26100555"]}, 2: {"id": 2, "order_id": [200, "S26100700"]}}
     ORDENES = {100: {"id": 100, "client_order_ref": "PR NOVIEMBRE"}, 200: {"id": 200, "client_order_ref": "PR NOVIEMBRE APP"}}
-    BULTOS = {11: {"id": 11, "name": "PK2630626", "sale_line_ids": [1], "task_ids": [], "unload_note": "[PR SAICA]\nAlbarán salida: A1"},
+    BULTOS = {11: {"id": 11, "name": "PK2630626", "sale_line_ids": [1], "task_ids": [], "unload_note": "[PR SAICA]\nCódigo carga Paper: S1"},
               12: {"id": 12, "name": "PK2630700", "sale_line_ids": [2], "task_ids": [], "unload_note": "[PR SAICA]\nAlbarán salida: A2"}}
 
     def __call__(self, modelo, metodo, args, **kw):
