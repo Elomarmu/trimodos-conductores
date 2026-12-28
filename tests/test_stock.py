@@ -1096,3 +1096,20 @@ def test_aliplast_con_sus_productos_y_tarifas():
     odoo = OdooPedidos()
     g, _ = SO.enviar_mes(odoo, {}, ali, "2026-12", lineas)
     assert odoo.pedidos[g["pedido_id"]]["partner_id"] == 19005
+
+
+def test_aliplast_noviembre_facturado_a_mano(cliente, monkeypatch):
+    store = A.get_store()
+    entradas, salidas = _caso_diciembre()
+    ali = {"codigo": "ALIPLAST", "nombre": "Aliplast Iberia, S.L.U."}
+    for d in entradas + salidas:
+        d["cliente"] = ali
+        store.escribir("entrada" if d["id"].startswith("E") else "salida", d["id"], d)
+    monkeypatch.setattr(A.PA, "odoo_pr", lambda: OdooPedidos())
+    filas = cliente.get("/api/stock/facturacion/mensual").json()["filas"]
+    nov = [f for f in filas if f["mes"] == "2026-11"]
+    assert nov and all(f["facturado"] and f["referencia_factura"] == "Facturado a mano en Odoo" for f in nov)
+    assert not any(f["facturado"] for f in filas if f["mes"] == "2026-12")
+    r = cliente.post("/api/stock/facturacion/odoo", json={"cliente": "ALIPLAST", "mes": "2026-11"})
+    assert r.status_code == 409 and r.json()["codigo"] == "a_mano"
+    assert cliente.post("/api/stock/facturacion/odoo", json={"cliente": "ALIPLAST", "mes": "2026-12"}).status_code == 200

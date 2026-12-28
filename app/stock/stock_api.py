@@ -1476,6 +1476,8 @@ def facturacion_odoo(body: MesOdoo):
     controles = store.listar("control")
     _, tarifas = SO.datos_cliente(cliente)
     lineas = SO.lineas_mes(entradas, salidas, cliente["codigo"], body.mes, hoy, tarifas, controles, SO.productos_cliente(cliente))
+    if F.a_mano(cliente["codigo"], body.mes):
+        raise AppError(f"{cliente['nombre']} de {F.nombre_mes(body.mes).lower()} se factura a mano en Odoo: no se pasa desde la app.", 409, "a_mano")
     pedidos = store.leer("config", "odoo_pedidos") or {"pedidos": {}}
     k = f"{cliente['codigo']}|{body.mes}"
     try:
