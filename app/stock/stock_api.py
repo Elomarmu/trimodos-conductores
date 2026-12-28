@@ -331,7 +331,9 @@ def _fotos_de(store, doc: str) -> list[dict]:
 
 
 def _esperar_abierta(op: dict, cerrado: str, que: str) -> None:
-    if op["estado"] in (cerrado, R.ENTRADA_ANULADA):
+    if op["estado"] == R.ENTRADA_ANULADA:
+        raise AppError(f"Esta {que} está anulada.", 409, "anulada")
+    if op["estado"] == cerrado:
         raise AppError(f"Esta {que} ya está {'cerrada' if que == 'entrada' else 'cargada'}.", 409, "cerrada")
 
 
@@ -854,6 +856,7 @@ class IncidenciaIn(BaseModel):
 
 class Anular(BaseModel):
     motivo: str = Field("", max_length=300)
+    confirmado: bool = False
 
 
 @router.post("/entradas/{ident}/anular")
@@ -1185,6 +1188,27 @@ def salida_cerrar(ident: str, body: Cerrar):
     enviado, archivos = _enviar_salida(store, s)
     log.info("salida %s cargada: %s discrepancias, enviado=%s", s["id"], len(disc), enviado)
     return {"salida": _detalle_salida(s), "enviado": enviado, "para": destinatarios(), "archivos": archivos}
+
+
+@router.post("/salidas/{ident}/anular")
+def salida_anular(ident: str, body: Anular):
+    """Anula una salida (duplicada, cancelada por el cliente, por error…). Sus palets vuelven a estar disponibles en el inventario.
+    Si ya se pasó a un pedido de Odoo pide confirmación: ese pedido no se toca desde aquí."""
+    store = get_store()
+    s = _documento(store, "salida", ident)
+    if s["estado"] == R.SALIDA_ANULADA:
+        raise AppError("Esta salida ya está anulada.", 409, "anulada")
+    estaba_cargada = s["estado"] == R.SALIDA_CARGADA
+    pedidos = sorted({v.get("referencia") or "" for k, v in _facturado(store).items() if k.split("|")[-1] == s["id"]} - {""})
+    if estaba_cargada and pedidos and not body.confirmado:
+        raise AppError(f"Esta salida ya está en el pedido {', '.join(pedidos)} de Odoo. Si la anulas, vuelve a pasar ese mes a Odoo desde Facturación; "
+                       "si el pedido ya está confirmado o facturado, hay que corregirlo a mano en Odoo. ¿La anulas igualmente?", 409, "en_pedido")
+    s.update(estado=R.SALIDA_ANULADA, anulada=ahora(), motivo_anulacion=body.motivo.strip())
+    store.escribir("salida", s["id"], s)
+    log.info("salida %s anulada (cargada antes: %s, pedidos: %s) %s", s["id"], estaba_cargada, pedidos, body.motivo.strip())
+    if estaba_cargada:
+        _rehacer_libro(store)
+    return {"anulada": s["id"], "estaba_cargada": estaba_cargada, "pedidos": pedidos}
 
 
 @router.post("/salidas/{ident}/revisar")

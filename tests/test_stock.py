@@ -681,6 +681,40 @@ def test_entrada_repetida_da_error_y_se_puede_anular(cliente):
     assert cliente.post("/api/stock/entradas", json=cuerpo).status_code == 200   # anulada: se puede volver a declarar
 
 
+def test_anular_salida_devuelve_los_palets_y_deja_anular_la_entrada(cliente, enviados):
+    e = cliente.post("/api/stock/inventario", json={"cliente": "ALIPLAST", "fecha_entrada": "2026-11-01"}).json()["id"]
+    cliente.post(f"/api/stock/entradas/{e}/palet", json={"sscc": "LP26-3000001", "ref": "F05182S", "lote": "L1", "kg": 100, "ubicacion": "E1"})
+    assert _cerrar(cliente, e, {"confirmado": True}).status_code == 200
+    en_stock = lambda: [p["sscc"] for p in cliente.get("/api/stock/stock").json()["palets"] if p["sscc"] == "LP263000001"]
+
+    def salida(cargar):
+        r = cliente.post("/api/stock/salidas", json={"cliente": "ALIPLAST", "referencia": "P1", "lineas": [{"ref": "F05182S", "descripcion": "Film", "palets": 1}], "confirmado": True})
+        assert r.status_code == 200, r.text
+        s = r.json()["id"]
+        p = cliente.post(f"/api/stock/salidas/{s}/palet", json={"sscc": "LP26-3000001"})
+        assert p.json()["palet"]["estado"] == "ok", p.text
+        if cargar:
+            assert cliente.post(f"/api/stock/salidas/{s}/cerrar", json={"confirmado": True}).status_code == 200
+        return s
+    # sin cargar: el palet queda libre para otra salida
+    s1 = salida(False)
+    assert cliente.post(f"/api/stock/salidas/{s1}/anular", json={}).status_code == 200
+    assert cliente.post(f"/api/stock/salidas/{s1}/anular", json={}).status_code == 409
+    assert "anulada" in cliente.post(f"/api/stock/salidas/{s1}/palet", json={"sscc": "LP26-3000001"}).text
+    # cargada y ya en un pedido de Odoo: pide confirmación; al anularla, el palet vuelve al inventario
+    s2 = salida(True)
+    assert en_stock() == [] and cliente.post(f"/api/stock/entradas/{e}/anular", json={}).json()["codigo"] == "con_salidas"
+    A.get_store().escribir("config", "facturado", {"lineas": {f"2026-12|{s2}": {"referencia": "S26119999"}}})
+    r = cliente.post(f"/api/stock/salidas/{s2}/anular", json={})
+    assert r.status_code == 409 and r.json()["codigo"] == "en_pedido" and "S26119999" in r.text and en_stock() == []
+    antes = len(enviados)
+    assert cliente.post(f"/api/stock/salidas/{s2}/anular", json={"confirmado": True}).status_code == 200
+    assert en_stock() == ["LP263000001"] and [x["evento"] for x in enviados[antes:]] == ["libro"]
+    assert not {s1, s2} & {x["id"] for x in cliente.get("/api/stock/salidas").json()["salidas"]}
+    assert not {s1, s2} & {f["documento"] for f in cliente.get("/api/stock/facturacion/mensual").json()["filas"]}
+    assert cliente.post(f"/api/stock/entradas/{e}/anular", json={}).status_code == 200
+
+
 def test_repetido_no_hace_sobrar_al_siguiente_e_incidencia_en_el_correo(cliente, enviados):
     e = cliente.post("/api/stock/entradas", json={"cliente": "ALIPLAST", "fotos": [FOTO], "albaran": {"numero": "DDT-INC-1", "fecha": "2026-11-18", "total_palets": 2, "total_kg": 200,
                      "lineas": [{"ref": "F05182S", "descripcion": "Film", "palets": 2, "kg": 200}], "dudas": []}}).json()

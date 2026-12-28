@@ -404,6 +404,23 @@ async function cargarSalidas() {
     `${s.cliente.nombre}${s.referencia ? " · pedido " + s.referencia : ""} · ${s.cargados}/${s.pedidos} palets · ${tipoTxt[s.estado]}` + (s.por_revisar ? " · 📧 POR REVISAR" : "")))
     : [h("p", { class: "hint" }, "No hay salidas pendientes.")]));
 }
+$("ss-anular").addEventListener("click", () => {
+  const s = stk.salida;
+  confirmar(`¿Anular la salida ${s.id}${s.referencia ? " (pedido " + s.referencia + ")" : ""}?` + (s.estado === "cargada" ? "\nYa está cargada: sus palets volverán a contar en el inventario. El correo que se envió al cargarla no se puede retirar." : "\nSus palets quedarán libres para otra salida."),
+    "Sí, anularla", () => anularSalida(s.id, false));
+});
+async function anularSalida(id, confirmado) {
+  clearError(); busy("Anulando…");
+  try {
+    await post(`/api/stock/salidas/${encodeURIComponent(id)}/anular`, { confirmado });
+    busy(null);
+    go("stock-salidas"); cargarSalidas();
+  } catch (err) {
+    busy(null);
+    if (err.code === "en_pedido") confirmar(err.message, "Sí, anularla", () => anularSalida(id, true));
+    else showError(err.message);
+  }
+}
 $("ss-todas").addEventListener("click", () => { stk.ssTodas = !stk.ssTodas; cargarSalidas(); });
 
 const CAMPOS_PEDIDO = [["ref", "Referencia", "full"], ["descripcion", "Descripción", "full"], ["palets", "Palets", "half", "numeric"]];
